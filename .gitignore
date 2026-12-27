@@ -1,0 +1,32 @@
+# Local browser traces and editor state
+.playwright-mcp/
+.vscode/
+.idea/
+.DS_Store
+
+# Local settings and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials.txt
+_vps/
+
+# Build and test output
+node_modules/
+dist/
+coverage/
+playwright-report/
+test-results/
+*.log
+/backend/bin/
+/backend/midi-trainer
+
+# Local practice history
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
