@@ -1,4 +1,4 @@
-https://midi.xxxxxxxxl.ru:8443 {
+https://midi.xxxxxxxl.ru:8443 {
 	tls {
 		issuer acme {
 			dir https://acme-v02.api.letsencrypt.org/directory

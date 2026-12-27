@@ -54,3 +54,7 @@ jobs:
           live=$(curl --fail --silent --show-error --retry 3 --max-time 12 \
             "https://$MIDI_HOST:8443/healthz")
           test "$live" = "$GITHUB_SHA"
+          domain=midi.xxxxxxxl.ru
+          live=$(curl --fail --silent --show-error --retry 3 --max-time 12 \
+            --resolve "$domain:8443:$MIDI_HOST" "https://$domain:8443/healthz")
+          test "$live" = "$GITHUB_SHA"
