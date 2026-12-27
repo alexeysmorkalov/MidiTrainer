@@ -1,0 +1,35 @@
+[Unit]
+Description=MidiTrainer HTTPS gateway
+After=network-online.target midi-trainer.service
+Wants=network-online.target
+
+[Service]
+User=midi-web
+Group=midi-web
+StateDirectory=midi-web
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/midi-web
+Environment=XDG_DATA_HOME=/var/lib/midi-web/data XDG_CONFIG_HOME=/var/lib/midi-web/config GOMAXPROCS=1 GOMEMLIMIT=64MiB
+ExecStart=/opt/midi-trainer/caddy run --config /etc/midi-trainer/Caddyfile --adapter caddyfile
+Restart=on-failure
+RestartSec=10
+MemoryMax=128M
+CPUQuota=20%
+TasksMax=48
+LimitCORE=0
+UMask=0077
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+SocketBindDeny=any
+SocketBindAllow=tcp:80
+SocketBindAllow=tcp:8443
+LogRateLimitIntervalSec=30s
+LogRateLimitBurst=80
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MidiTrainer · Проверка подключения</title>
+  <link rel="icon" href="data:,">
+  <style>
+    :root { color-scheme: dark; font: 18px/1.5 system-ui, sans-serif; color: #eef4fa; background: #10191e }
+    body { margin: 0; min-height: 100svh; display: grid; place-items: center }
+    main { width: min(85%, 34rem); padding: 2rem 0 }
+    h1 { font-size: clamp(2.4rem, 8vw, 4rem); letter-spacing: -.05em; margin: .4em 0 }
+    p { color: #b6c4cf }
+    strong { color: #76e3bc }
+    dl { display: grid; grid-template-columns: 1fr auto; gap: .75rem; border-block: 1px solid #354047; padding-block: 1.25rem }
+    dd { margin: 0; text-align: right }
+  </style>
+</head>
+<body>
+  <main>
+    <strong>● Сервер доступен</strong>
+    <h1>MidiTrainer</h1>
+    <p>Проверка браузера перед подключением фортепиано.</p>
+    <dl>
+      <dt>Защищённое соединение</dt><dd id="secure">—</dd>
+      <dt>Поддержка Web MIDI</dt><dd id="midi">—</dd>
+    </dl>
+    <p>Это проверка доступности API. Она не запрашивает доступ к инструменту и не регистрирует нажатия.</p>
+  </main>
+  <script>
+    document.getElementById('secure').textContent = window.isSecureContext ? 'Да' : 'Нет';
+    document.getElementById('midi').textContent = typeof navigator.requestMIDIAccess === 'function' ? 'Да' : 'Нет';
+  </script>
+</body>
+</html>

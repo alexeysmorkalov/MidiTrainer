@@ -1,0 +1,56 @@
+name: MidiTrainer
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    concurrency:
+      group: midi-${{ github.ref }}
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: stable
+          cache: false
+      - name: Test and build
+        run: |
+          set -euo pipefail
+          test -z "$(gofmt -l backend frontend)"
+          go vet ./...
+          go test ./...
+          python3 -B -m unittest discover -s deploy
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
+            -ldflags "-s -w -X main.revision=$GITHUB_SHA" -o "$RUNNER_TEMP/midi" ./backend
+      - name: Deploy main
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          MIDI_HOST: ${{ secrets.MIDI_HOST }}
+          MIDI_HOST_KEY: ${{ secrets.MIDI_HOST_KEY }}
+          MIDI_DEPLOY_KEY: ${{ secrets.MIDI_DEPLOY_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          sshdir=$(mktemp -d)
+          trap 'rm -f "$sshdir/key" "$sshdir/known_hosts"; rmdir "$sshdir"' EXIT
+          printf '%s\n' "$MIDI_DEPLOY_KEY" > "$sshdir/key"
+          printf '%s %s\n' "$MIDI_HOST" "$MIDI_HOST_KEY" > "$sshdir/known_hosts"
+          unset MIDI_DEPLOY_KEY
+          sha=$(sha256sum "$RUNNER_TEMP/midi" | cut -d' ' -f1)
+          ssh -T -i "$sshdir/key" -o IdentitiesOnly=yes -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$sshdir/known_hosts" \
+            -o ConnectTimeout=15 -o ServerAliveInterval=10 -o ServerAliveCountMax=3 \
+            "midi-deploy@$MIDI_HOST" "deploy $GITHUB_SHA $sha" < "$RUNNER_TEMP/midi"
+          live=$(curl --fail --silent --show-error --retry 3 --max-time 12 \
+            "https://$MIDI_HOST:8443/healthz")
+          test "$live" = "$GITHUB_SHA"

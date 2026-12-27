@@ -22,6 +22,7 @@ test-results/
 *.log
 /backend/bin/
 /backend/midi-trainer
+/deploy/__pycache__/
 
 # Local practice history
 *.sqlite
