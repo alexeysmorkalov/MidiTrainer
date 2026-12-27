@@ -1,0 +1,15 @@
+https://midi.xxxxxxxxl.ru:8443 {
+	tls {
+		issuer acme {
+			dir https://acme-v02.api.letsencrypt.org/directory
+			disable_tlsalpn_challenge
+		}
+	}
+	header {
+		-Server
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		Permissions-Policy "midi=(self)"
+	}
+	reverse_proxy 127.0.0.1:18080
+}
