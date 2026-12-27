@@ -17,11 +17,17 @@ func routes() http.Handler {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = w.Write([]byte(revision))
 	})
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-cache")
-		_, _ = w.Write(frontend.Index)
-	})
+	for route, file := range map[string]string{
+		"/{$}":        "index.html",
+		"/style.css":  "style.css",
+		"/app.js":     "app.js",
+		"/monitor.js": "monitor.js",
+	} {
+		mux.HandleFunc("GET "+route, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-cache")
+			http.ServeFileFS(w, r, frontend.Public, "public/"+file)
+		})
+	}
 	return mux
 }
 

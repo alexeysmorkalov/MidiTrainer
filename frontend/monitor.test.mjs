@@ -1,0 +1,113 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { Monitor, Inputs, noteName } from "./public/monitor.js";
+
+test("Note On с нулевой скоростью завершает ноту, лишний Off без длительности", () => {
+  const m = new Monitor();
+  assert.equal(noteName(60), "C4");
+  assert.equal(noteName(61), "C♯4");
+  assert.deepEqual(m.receive([0x90, 60, 110], 0),
+    { type: "Note On", channel: 1, note: 60, value: 110, time: 0, duration: undefined });
+  assert.deepEqual(m.receive([0x90, 60, 0], 35),
+    { type: "Note Off", channel: 1, note: 60, value: 0, time: 35, duration: 35 });
+  assert.equal(m.keys.size, 0);
+  assert.equal(m.receive([0x80, 60, 48], 36).duration, undefined);
+});
+
+test("повторы FIFO, аккорд и независимые каналы", () => {
+  const m = new Monitor();
+  for (const n of [60, 64, 67]) m.receive([0x90, n, 80], 1);
+  m.receive([0x9f, 60, 50], 2);
+  m.receive([0x90, 60, 70], 3);
+  assert.equal(m.keys.size, 4);
+  assert.equal(m.receive([0x80, 60, 20], 10).duration, 9);
+  assert.equal(m.keys.size, 4);
+  assert.equal(m.receive([0x90, 60, 0], 20).duration, 17);
+  assert.equal(m.receive([0x8f, 60, 0], 30).duration, 28);
+  assert.deepEqual([...m.keys.keys()], [64, 67]);
+});
+
+test("CC64 не продлевает нажатие, порог 64, другие сообщения игнорируются", () => {
+  const m = new Monitor();
+  m.receive([0x90, 70, 127], 1);
+  m.receive([0xb0, 64, 64], 2);
+  m.receive([0xb1, 64, 127], 3);
+  assert.equal(m.receive([0x80, 70, 0], 5).duration, 4);
+  assert.equal(m.keys.size, 0);
+  assert.deepEqual([...m.pedals], [1, 2]);
+  m.receive([0xb0, 64, 63], 6);
+  assert.deepEqual([...m.pedals], [2]);
+  for (const bytes of [[0xb1, 1, 0], [0xfe], [0x90, 60], [0xf8]]) {
+    assert.equal(m.receive(bytes, 7), undefined);
+  }
+});
+
+function port(id) {
+  return { id, state: "connected", async open() {}, async close() {},
+    send(data) { this.onmidimessage?.({ data: new Uint8Array(data), timeStamp: 42 }); } };
+}
+
+test("смена, потеря и возврат входа без старых обработчиков и двойных событий", async () => {
+  const a = port("a"), b = port("b");
+  const access = { inputs: new Map([["a", a], ["b", b]]) };
+  const m = new Monitor();
+  const log = [];
+  const inputs = new Inputs((bytes, time) => log.push(m.receive(bytes, time)),
+    () => m.reset(), () => {});
+  inputs.start(access);
+  await Promise.resolve();
+  const note = [0x90, 60, 100];
+  a.send(note);
+  a.send([0xb0, 64, 127]);
+  inputs.refresh("b");
+  assert.equal(a.onmidimessage, null);
+  assert.equal(m.keys.size + m.pedals.size, 0);
+  await Promise.resolve();
+  b.send(note);
+  const stale = b.onmidimessage;
+  b.state = "disconnected";
+  access.onstatechange();
+  assert.equal(m.keys.size, 0);
+  assert.equal(b.onmidimessage, null);
+  a.send(note);
+  const replacement = port("b");
+  access.inputs.set("b", replacement);
+  access.onstatechange();
+  access.onstatechange();
+  await Promise.resolve();
+  stale({ data: note, timeStamp: 20 });
+  replacement.send(note);
+  assert.equal(log.length, 4);
+  assert.equal(log.at(-1).time, 42);
+  inputs.stop();
+  assert.equal(access.onstatechange, null);
+  assert.equal(replacement.onmidimessage, null);
+  assert.equal(m.keys.size, 0);
+});
+
+test("ожидание первого устройства и ошибка открытия", async () => {
+  const access = { inputs: new Map() };
+  let failed;
+  const inputs = new Inputs(() => {}, () => {}, (_, __, error) => { failed = error; });
+  inputs.start(access);
+  const a = port("a");
+  a.open = async () => { throw new Error("busy"); };
+  access.inputs.set("a", a);
+  access.onstatechange();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(failed, true);
+  assert.equal(a.onmidimessage, null);
+});
+
+test("позднее завершение открытия не возвращает предыдущий вход", async () => {
+  const a = port("a"), b = port("b");
+  let finish;
+  a.open = () => new Promise(resolve => { finish = resolve; });
+  const inputs = new Inputs(() => {}, () => {}, () => {});
+  inputs.start({ inputs: new Map([["a", a], ["b", b]]) });
+  inputs.refresh("b");
+  finish();
+  await Promise.resolve();
+  assert.equal(a.onmidimessage, null);
+  assert.equal(typeof b.onmidimessage, "function");
+});

@@ -14,6 +14,12 @@ func TestRoutes(t *testing.T) {
 		contains     string
 	}{
 		{"GET", "/", 200, "MidiTrainer"},
+		{"GET", "/", 200, "MIDI-монитор"},
+		{"GET", "/app.js", 200, "requestMIDIAccess"},
+		{"GET", "/monitor.js", 200, "class Monitor"},
+		{"GET", "/style.css", 200, "#keyboard"},
+		{"GET", "/src/app.ts", 404, ""},
+		{"POST", "/app.js", 405, ""},
 		{"GET", "/healthz", 200, revision},
 		{"POST", "/healthz", 405, ""},
 		{"GET", "/.git/config", 404, ""},
