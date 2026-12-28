@@ -1,0 +1,105 @@
+:root {
+  color-scheme: dark;
+  font: 16px/1.45 system-ui, sans-serif;
+  --mint: #6cf0bc;
+  --line: #303842;
+  --muted: #a4afbe;
+  color: #f4f7fa;
+  background: #0e1218;
+}
+* { box-sizing: border-box }
+body, h1, h2 { margin: 0 }
+header, main { width: min(1056px, 92%); margin: auto }
+header, .brand, .checks, .toolbar, .source, .readout, .loghead, .modes {
+  display: flex; align-items: center; gap: 14px;
+}
+header, .toolbar, .loghead { justify-content: space-between }
+header { padding: 22px 0; border-bottom: 1px solid var(--line) }
+.brand { font-weight: 750; font-size: 20px; letter-spacing: -.7px; gap: 10px }
+svg, .on td:nth-child(2), #active, #count { color: var(--mint) }
+.checks, footer, #hint, .readout, #empty { color: var(--muted); font-size: 14px }
+.checks span::before, #pedal::before {
+  content: ""; display: inline-block; width: 8px; height: 8px;
+  margin-right: 7px; border-radius: 50%; background: #ffba73;
+}
+.checks .ok::before, #pedal[aria-pressed=true]::before { background: var(--mint) }
+.toolbar { margin: 32px 0 20px }
+h1 { font-size: clamp(29px, 4vw, 40px); letter-spacing: -.05em }
+h2 { font-size: 20px; letter-spacing: -.03em }
+button, select {
+  font: inherit; font-size: 15px; font-weight: 600; color: inherit;
+  background: #28323e; border: 0; border-radius: 10px; padding: 0 16px;
+  min-height: 46px; cursor: pointer; touch-action: manipulation;
+}
+button:disabled { cursor: default }
+button:enabled:hover { filter: brightness(1.12) }
+button:focus-visible, select:focus-visible { outline: 3px solid #8aafff; outline-offset: 2px }
+.modes { background: #1b212a; border-radius: 13px; padding: 4px; gap: 2px }
+.modes button { flex: 1; background: transparent; color: var(--muted); white-space: nowrap }
+.modes [aria-pressed=true] { color: white; background: #354151 }
+section { border: 1px solid var(--line); background: #181e27; border-radius: 20px; margin-bottom: 20px; overflow: hidden }
+.source, .loghead, .readout { padding: 18px 24px }
+.source { border-bottom: 1px solid var(--line); flex-wrap: wrap }
+.source > div { flex: 1 1 260px }
+#hint { margin-top: 4px }
+select { min-width: 0; max-width: 100% }
+.primary, #chord { background: var(--mint); color: #083429 }
+#count { padding: 3px 8px; border-radius: 7px; background: #213e39; margin-left: 4px }
+#active { flex: 1; font-size: 18px; word-spacing: 5px }
+#pedal { color: var(--muted); background: #10151c; font-size: 14px }
+#pedal::before { background: #566271 }
+#pedal[aria-pressed=true] { background: #214238; color: var(--mint) }
+#keyboard { display: flex; margin: 0 24px 24px; position: relative; gap: 2px }
+#keyboard button {
+  flex: 1; min-width: 0; padding: 0 0 10px; height: clamp(120px, 16vw, 182px);
+  display: flex; align-items: end; justify-content: center;
+  font: bold 13px system-ui; color: #626f80; background: linear-gradient(#ccd3dd, #fcfdff 64%);
+  border-radius: 4px 4px 7px 7px; box-shadow: inset 0 -5px #bdc5d2;
+}
+#keyboard button:enabled, #chord { touch-action: none; user-select: none }
+#keyboard .black {
+  position: absolute; left: calc(var(--position) * 100% / 22); transform: translateX(-50%); height: 62%; width: 2.85%;
+  background: linear-gradient(#101319, #29303a); border: 2px solid #10141a;
+  box-shadow: inset 0 -6px #10141a, 0 3px 4px #0005;
+}
+#keyboard button.down { background: var(--mint); box-shadow: inset 0 -5px #2fb583; color: #093527 }
+#keyboard .black.down { background: #39cda0 }
+.loghead { padding-block: 12px }
+#clear { background: transparent; color: var(--mint); padding: 0 4px }
+#clear:disabled { color: #929daf }
+.scroll { max-height: 390px; overflow: auto }
+table { width: 100%; border-collapse: collapse; text-align: left; font-size: 14px; font-variant-numeric: tabular-nums }
+th, td { padding: 11px 12px; white-space: nowrap }
+th { position: sticky; top: 0; background: #222b36; color: #bbc6d5; font-size: 13px; font-weight: 500 }
+td { border-bottom: 1px solid var(--line) }
+td:last-child { white-space: normal; overflow-wrap: anywhere; max-width: 180px }
+td:first-child, th:first-child { padding-left: 24px }
+.cc td:nth-child(2) { color: #ffc286 }
+#empty { padding: 42px 0; text-align: center }
+footer { text-align: center; padding-bottom: 28px }
+@media (max-width: 760px) {
+  header { padding: 14px 0 }
+  .checks { display: grid; gap: 3px; font-size: 12px }
+  .toolbar { display: grid; margin: 18px 0; grid-template-columns: 100% }
+  .modes button { padding: 0 6px; font-size: 14px }
+  .source, .loghead, .readout { padding: 12px 14px; gap: 10px }
+  .source > div { flex-basis: 100% }
+  .source button, select { flex: 1 }
+  .readout { flex-wrap: wrap; justify-content: space-between }
+  #active { order: 3; flex-basis: 100% }
+  #pedal { padding: 0 9px; font-size: 13px }
+  #keyboard { margin: 0 14px 16px }
+  #keyboard button:nth-child(-n+12), #keyboard button:nth-child(n+26) { display: none }
+  #keyboard .black { width: 8%; left: calc((var(--position) - 7) * 12.5%) }
+  thead { display: none }
+  tr { display: flex; flex-wrap: wrap; gap: 6px 12px; padding: 12px 14px; border-top: 1px solid var(--line) }
+  tr td, tr td:first-child { padding: 0; border: none }
+  td:nth-child(2) { order: -2; font-weight: bold }
+  td:nth-child(3) { order: -1 }
+  td:first-child { margin-left: auto; color: var(--muted) }
+  td:first-child::after { content: " с" }
+  td:nth-child(n+4) { font-size: 12px }
+  td:nth-child(n+4)::before { content: attr(data-label) " "; color: var(--muted) }
+  td:last-child { flex-basis: 100%; max-width: none }
+  footer { font-size: 12px }
+}
