@@ -12,6 +12,7 @@ var revision = "dev"
 
 func routes(results *exchange) http.Handler {
 	mux := http.NewServeMux()
+	registerDiagnostics(mux, &diagnostics{tests: make(map[string]diagnostic), now: time.Now})
 	mux.Handle("/api/virtual-results", results)
 	mux.HandleFunc("/api/lessons", results.lessonsAPI)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
