@@ -111,3 +111,42 @@ test("позднее завершение открытия не возвраща
   assert.equal(a.onmidimessage, null);
   assert.equal(typeof b.onmidimessage, "function");
 });
+
+import { Take, upload } from "./public/results.js";
+
+test("попытка сохраняет порядок атак, аккорд, длительности и педаль", () => {
+  const take = new Take();
+  const monitor = new Monitor();
+  for (const [time, bytes] of [
+    [50, [144, 60, 96]], [60, [144, 64, 96]], [60, [144, 67, 96]],
+    [61, [176, 64, 127]], [70, [128, 64, 0]], [80, [128, 67, 0]], [90, [128, 60, 0]],
+  ]) take.add(monitor.receive(bytes, time));
+  const report = JSON.parse(take.snapshot().body);
+  assert.deepEqual(report.notes.map(n => [n.note, n.startMs, n.durationMs]),
+    [[60, 0, 40], [64, 10, 10], [67, 10, 20]]);
+  assert.deepEqual(report.pedal, [{ atMs: 11, value: 127 }]);
+  assert.equal(report.source, "virtual");
+});
+
+test("после обрыва связи повторяем тот же POST с тем же кодом", async t => {
+  const take = new Take();
+  take.add({ time: 0, note: 60, value: 96 });
+  take.add({ time: 25, note: 60, duration: 25, value: 0 });
+  let first;
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    assert.equal(url, "/api/virtual-results");
+    const payload = [opts.headers.Authorization, opts.body];
+    if (!first) {
+      first = payload;
+      throw new Error("offline");
+    }
+    assert.deepEqual(payload, first);
+    return new Response(null, { status: 204 });
+  });
+  await assert.rejects(upload(take.snapshot()));
+  assert.match(await upload(take.snapshot()), /^[A-HJ-NP-Z2-9]{4}(-[A-HJ-NP-Z2-9]{4}){3}$/);
+  take.add({ time: 30, value: 127 });
+  assert.notEqual("Bearer " + take.snapshot().code, first[0]);
+  for (let i = 0; i < 101; i++) take.add({ time: 40, value: 0 });
+  assert.ok(take.overflow);
+});

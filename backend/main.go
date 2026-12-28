@@ -10,8 +10,9 @@ import (
 
 var revision = "dev"
 
-func routes() http.Handler {
+func routes(results *exchange) http.Handler {
 	mux := http.NewServeMux()
+	mux.Handle("/api/virtual-results", results)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -20,6 +21,7 @@ func routes() http.Handler {
 	for route, file := range map[string]string{
 		"/{$}":        "index.html",
 		"/style.css":  "style.css",
+		"/results.js": "results.js",
 		"/app.js":     "app.js",
 		"/monitor.js": "monitor.js",
 	} {
@@ -32,9 +34,20 @@ func routes() http.Handler {
 }
 
 func main() {
+	results := newExchange()
+	go func() {
+		ticker := time.NewTicker(time.Minute)
+		defer ticker.Stop()
+		for now := range ticker.C {
+			results.Lock()
+			results.purge(now)
+			results.Unlock()
+		}
+	}()
 	srv := &http.Server{
 		Addr:              "127.0.0.1:18080",
-		Handler:           routes(),
+		Handler:           routes(results),
+		ReadTimeout:       10 * time.Second,
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    16384,

@@ -7,7 +7,7 @@ import (
 )
 
 func TestRoutes(t *testing.T) {
-	handler := routes()
+	handler := routes(newExchange())
 	for _, tc := range []struct {
 		method, path string
 		status       int
