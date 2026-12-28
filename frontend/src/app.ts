@@ -1,3 +1,4 @@
+import { Take, upload } from "./results.js";
 import { Inputs, Monitor, noteName } from "./monitor.js";
 
 const el = (id: string) => document.getElementById(id)!;
@@ -14,6 +15,58 @@ const ready = window.isSecureContext && supported;
 let testing = false;
 let source = "";
 let request = 0;
+
+let take = new Take();
+let busy = false;
+let sent = false;
+
+function showTake() {
+  el("share").hidden = !testing;
+  el("summary").textContent = take.overflow
+    ? "Лимит попытки исчерпан. Очистите журнал."
+    : "Нот в тесте · " + take.notes.length + " из 100";
+  button("send").disabled = busy || sent || take.overflow || !take.notes.length || !!monitor.keys.size;
+  button("send").textContent = busy ? "Отправляем…" : sent ? "Отправлено" : "Отправить преподавателю";
+}
+
+function newTake() {
+  take = new Take();
+  sent = false;
+  el("receipt").textContent = el("code").textContent = "";
+  el("copy").hidden = true;
+  showTake();
+}
+
+button("send").onclick = async () => {
+  const current = take;
+  busy = true;
+  button("clear").disabled = true;
+  el("code").textContent = el("receipt").textContent = "";
+  el("copy").hidden = true;
+  showTake();
+  try {
+    const code = await upload(current.snapshot());
+    if (current !== take) return;
+    sent = true;
+    el("receipt").textContent = "Пришлите код в чат с преподавателем для разбора. Любой, у кого есть код, может прочитать результат.";
+    el("code").textContent = code;
+    el("copy").hidden = false;
+  } catch {
+    if (current === take) el("receipt").textContent = "Нет подтверждения. Повторите отправку через несколько секунд.";
+  } finally {
+    busy = false;
+    button("clear").disabled = !events.rows.length || (testing && !!monitor.keys.size);
+    showTake();
+  }
+};
+button("copy").onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(el("code").textContent!);
+    el("receipt").textContent = "Код скопирован. Вставьте его в чат.";
+  } catch {
+    el("receipt").textContent = "Выделите и скопируйте код вручную.";
+  }
+};
 
 function check(id: string, label: string, ok: boolean) {
   el(id).textContent = label;
@@ -44,6 +97,15 @@ function reset() {
 function receive(bytes: Uint8Array | number[], time: number) {
   const event = monitor.receive(bytes, time);
   if (!event) return;
+  if (testing) {
+    if (sent) {
+      take = new Take();
+      sent = false;
+      el("receipt").textContent = "Код предыдущей попытки";
+    }
+    take.add(event);
+    showTake();
+  }
   draw();
   const row = events.insertRow(0);
   row.className = event.type === "Note On" ? "on" : event.type.startsWith("CC") ? "cc" : "";
@@ -59,10 +121,12 @@ function receive(bytes: Uint8Array | number[], time: number) {
   });
   if (events.rows.length > 200) events.deleteRow(-1);
   el("empty").hidden = true;
-  button("clear").disabled = false;
+  button("clear").disabled = testing && (!!monitor.keys.size || busy);
 }
 
 button("clear").onclick = () => {
+  if (testing) reset();
+  newTake();
   events.replaceChildren();
   el("empty").hidden = false;
   button("clear").disabled = true;
@@ -93,6 +157,8 @@ function mode(test: boolean) {
   holds.clear();
   inputs.stop();
   testing = test;
+  button("clear").disabled = !events.rows.length;
+  newTake();
   for (const key of keys.values()) key.disabled = !test;
   pedal.disabled = !test;
   el("test").setAttribute("aria-pressed", String(test));
@@ -135,7 +201,7 @@ connect.onclick = async () => {
 // Pointer capture keeps each finger paired with its own release, even off the key.
 const holds = new Map<number | HTMLElement, number[]>();
 function press(id: number | HTMLElement, notes: number[]) {
-  if (!testing || holds.has(id)) return;
+  if (!testing || busy || holds.has(id)) return;
   holds.set(id, notes);
   const time = performance.now();
   for (const note of notes) receive([0x90, note, 96], time);
@@ -188,7 +254,7 @@ for (let note = 48; note <= 84; note++) {
   keyboard.append(key);
 }
 bind(button("chord"), [60, 64, 67]);
-pedal.onclick = () => receive([0xb0, 64, monitor.pedals.size ? 0 : 127], performance.now());
+pedal.onclick = () => !busy && receive([0xb0, 64, monitor.pedals.size ? 0 : 127], performance.now());
 window.addEventListener("blur", () => {
   for (const id of holds.keys()) release(id);
 });

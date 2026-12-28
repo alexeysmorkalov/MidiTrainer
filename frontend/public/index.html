@@ -41,6 +41,14 @@
         <button id="pedal" aria-pressed="false" disabled>Педаль CC64</button>
       </div>
       <div id="keyboard" aria-label="Клавиатура"></div>
+      <div id="share" hidden>
+        <strong id="summary"></strong>
+        <p>По кнопке на сервер уйдут ноты теста, время, длительность, сила нажатия и педаль. Доступ по коду до 2 часов. Чтобы начать заново, очистите журнал.</p>
+        <button id="send" class="primary" disabled>Отправить преподавателю</button>
+        <output id="receipt"></output>
+        <code id="code"></code>
+        <button id="copy" hidden>Скопировать код</button>
+      </div>
     </section>
     <section aria-label="Журнал">
       <div class="loghead">
@@ -55,7 +63,7 @@
         <div id="empty">Событий пока нет</div>
       </div>
     </section>
-    <footer>Последние 200 событий остаются в этой вкладке. Без звука и отправки нот на сервер.</footer>
+    <footer>Журнал хранит 200 событий в этой вкладке. Реальный MIDI остаётся на устройстве.</footer>
   </main>
 </body>
 </html>

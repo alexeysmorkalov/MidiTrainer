@@ -103,3 +103,13 @@ footer { text-align: center; padding-bottom: 28px }
   td:last-child { flex-basis: 100%; max-width: none }
   footer { font-size: 12px }
 }
+#share { padding: 16px 24px; border-top: 1px solid var(--line); background: #192b2d }
+#share p { color: #c1d2d3; font-size: 14px; margin: 6px 0 12px }
+#share button:disabled { opacity: .6 }
+#receipt { display: block; margin-top: 8px; overflow-wrap: anywhere }
+#receipt:empty { display: none }
+#code { color: var(--mint); font: bold 18px monospace; user-select: all }
+@media (max-width: 760px) {
+  #share { padding: 14px }
+  #share button { width: 100%; margin-top: 6px }
+}
