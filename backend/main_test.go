@@ -15,6 +15,9 @@ func TestRoutes(t *testing.T) {
 	}{
 		{"GET", "/", 200, "MidiTrainer"},
 		{"GET", "/", 200, "MIDI-монитор"},
+		{"GET", "/lesson", 200, "Занятие"},
+		{"GET", "/lesson.js", 200, "scheduleClicks"},
+		{"GET", "/score.js", 200, "offsetsMs"},
 		{"GET", "/app.js", 200, "requestMIDIAccess"},
 		{"GET", "/monitor.js", 200, "class Monitor"},
 		{"GET", "/style.css", 200, "#keyboard"},

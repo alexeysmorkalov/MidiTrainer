@@ -113,3 +113,34 @@ footer { text-align: center; padding-bottom: 28px }
   #share { padding: 14px }
   #share button { width: 100%; margin-top: 6px }
 }
+
+header a { color: var(--mint); font-weight: 600; text-decoration: none }
+.lessonLink { order: 1 }
+#lesson { max-width: 860px }
+#lesson section { padding: clamp(12px, 3vw, 26px) }
+#options, #pads { display: flex; align-items: center; gap: 12px; flex-wrap: wrap }
+#options { justify-content: space-between }
+#tempo { width: 68px; font: inherit; background: #10151c; border: 1px solid var(--line); padding: 9px; border-radius: 8px }
+#lesson input { accent-color: var(--mint) }
+#lesson input[type=checkbox] { width: 18px; height: 18px; vertical-align: middle }
+#cue { font-weight: 700; font-size: clamp(19px, 4vw, 30px); text-align: center; margin: 20px 0 14px }
+#beats { display: grid; grid-template-columns: repeat(12,1fr); gap: 5px; margin-bottom: 20px }
+#beats span { text-align: center; font: 600 14px/42px monospace; background: #10151c; border-radius: 8px }
+#beats .now { background: var(--mint); color: #10151c }
+#beats .good { color: var(--mint) }
+#beats .miss { color: #ff8787 }
+#beats .late { color: #ffc286 }
+#pads button { flex: 1; height: clamp(100px, 21vh, 174px); font-size: clamp(18px, 4vw, 32px); touch-action: none; user-select: none; padding: 4px }
+#pads small { display: block; color: var(--muted); font-size: 13px; margin-top: 6px }
+#delivery, #summaryLesson:not(:empty) { color: #bdc7d4; font-size: 15px; margin-top: 18px }
+#notice { display: block; color: var(--mint); margin: 8px 0 }
+.playing #delivery { display: none }
+@media (max-width: 760px) {
+  header { flex-wrap: wrap }
+  .lessonLink { flex-basis: 100% }
+  #beats { grid-template-columns: repeat(4,1fr) }
+  #beats span { line-height: 32px }
+  #options { font-size: 14px }
+  #start { width: 100% }
+  #lesson .toolbar { gap: 8px; margin-block: 10px }
+}

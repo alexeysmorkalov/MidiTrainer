@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"sync"
 	"time"
 )
@@ -59,9 +60,11 @@ type entry struct {
 }
 type exchange struct {
 	sync.Mutex
-	items     map[[32]byte]entry
-	now       func() time.Time
-	nextWrite time.Time
+	items      map[[32]byte]entry
+	now        func() time.Time
+	nextWrite  time.Time
+	lessons    []savedLesson
+	nextLesson time.Time
 }
 
 func newExchange() *exchange {
@@ -69,6 +72,7 @@ func newExchange() *exchange {
 }
 
 func (s *exchange) purge(now time.Time) {
+	s.lessons = slices.DeleteFunc(s.lessons, func(l savedLesson) bool { return !now.Before(l.result.Received.Add(lifetime)) })
 	for k, v := range s.items {
 		if !now.Before(v.expires) {
 			delete(s.items, k)
