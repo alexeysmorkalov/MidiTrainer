@@ -150,3 +150,21 @@ test("после обрыва связи повторяем тот же POST с 
   for (let i = 0; i < 101; i++) take.add({ time: 40, value: 0 });
   assert.ok(take.overflow);
 });
+
+import { score, target } from "./public/score.js";
+
+test("12 долей с переходом на аккорды, раннее и позднее касание", () => {
+  const hits = Array.from({length: 12}, (_, i) => ({at: i * 800, chord: i >= 8}));
+  assert.deepEqual(score("transition", 75, hits).offsetsMs, Array(12).fill(0));
+  hits[0].at -= 65;
+  hits[8].at += 130;
+  hits[9].chord = false;
+  hits.splice(10, 1);
+  hits.push({at: 805, chord: false});
+  const result = score("transition", 75, hits);
+  assert.deepEqual(result.offsetsMs, [-65,0,0,0,0,0,0,0,130,null,null,0]);
+  assert.equal(result.extra, 2);
+  assert.equal(result.wrong, 1);
+  assert.equal(target("pulse", 10), false);
+  assert.equal(score("pulse", 120, [{at: 4500, chord: false}]).offsetsMs[9], 0);
+});

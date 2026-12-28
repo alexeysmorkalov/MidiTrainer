@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MidiTrainer · Занятие</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/lesson.js"></script>
+</head>
+<body>
+  <header><div class="brand">MidiTrainer</div><a href="/">MIDI-монитор</a></header>
+  <main id="lesson">
+    <div class="toolbar">
+      <h1>Занятие</h1>
+      <select id="task" aria-label="Задание">
+        <option value="transition">Переход к аккорду</option>
+        <option value="pulse">Ровный пульс</option>
+      </select>
+    </div>
+    <section>
+      <div id="options">
+        <label>Темп <input id="tempo" type="number" min="40" max="140" value="75" required> BPM</label>
+        <label><input id="sound" type="checkbox" checked> Метроном</label>
+        <button id="start" class="primary">Начать</button>
+      </div>
+      <div id="cue" role="status"></div>
+      <div id="beats"></div>
+      <div id="pads">
+        <button id="single">C4<small>До</small></button>
+        <button id="triad">Аккорд C<small>До · Ми · Соль</small></button>
+      </div>
+      <div id="summaryLesson" aria-live="polite"></div>
+      <div id="delivery">
+        <label id="consent" hidden><input type="checkbox" id="auto" checked> После финиша отправить преподавателю темп, отклонения и ошибки. Хранение до 2 часов.</label>
+        <span id="notice" role="status"></span>
+        <button id="retry" hidden>Повторить отправку</button>
+      </div>
+    </section>
+    <footer>Виртуальные клавиши · 4 щелчка отсчёта, затем 12 долей. Нажимайте один раз на каждую долю.</footer>
+  </main>
+</body>
+</html>

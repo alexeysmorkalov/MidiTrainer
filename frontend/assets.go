@@ -3,5 +3,5 @@ package frontend
 
 import "embed"
 
-//go:embed public/index.html public/*.js public/style.css
+//go:embed public/*.html public/*.js public/style.css
 var Public embed.FS

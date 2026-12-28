@@ -13,6 +13,7 @@ var revision = "dev"
 func routes(results *exchange) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/api/virtual-results", results)
+	mux.HandleFunc("/api/lessons", results.lessonsAPI)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -22,6 +23,9 @@ func routes(results *exchange) http.Handler {
 		"/{$}":        "index.html",
 		"/style.css":  "style.css",
 		"/results.js": "results.js",
+		"/lesson":     "lesson.html",
+		"/lesson.js":  "lesson.js",
+		"/score.js":   "score.js",
 		"/app.js":     "app.js",
 		"/monitor.js": "monitor.js",
 	} {
