@@ -15,20 +15,23 @@ func routes(results *exchange) http.Handler {
 	registerDiagnostics(mux, &diagnostics{tests: make(map[string]diagnostic), now: time.Now})
 	mux.Handle("/api/virtual-results", results)
 	mux.HandleFunc("/api/lessons", results.lessonsAPI)
+	mux.HandleFunc("/api/lesson-control", results.control)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = w.Write([]byte(revision))
 	})
 	for route, file := range map[string]string{
-		"/{$}":        "index.html",
-		"/style.css":  "style.css",
-		"/results.js": "results.js",
-		"/lesson":     "lesson.html",
-		"/lesson.js":  "lesson.js",
-		"/score.js":   "score.js",
-		"/app.js":     "app.js",
-		"/monitor.js": "monitor.js",
+		"/{$}":           "index.html",
+		"/style.css":     "style.css",
+		"/results.js":    "results.js",
+		"/lesson":        "lesson.html",
+		"/lesson.js":     "lesson.js",
+		"/instrument.js": "instrument.js",
+		"/control.js":    "control.js",
+		"/score.js":      "score.js",
+		"/app.js":        "app.js",
+		"/monitor.js":    "monitor.js",
 	} {
 		mux.HandleFunc("GET "+route, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-cache")

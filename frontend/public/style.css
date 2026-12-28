@@ -144,3 +144,16 @@ header a { color: var(--mint); font-weight: 600; text-decoration: none }
   #start { width: 100% }
   #lesson .toolbar { gap: 8px; margin-block: 10px }
 }
+
+#sources { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding-bottom: 16px; margin-bottom: 16px; border-bottom: 1px solid var(--line) }
+#midiPort { flex: 1 1 170px }
+#midiStatus { color: var(--mint); font-size: 14px }
+#lesson [hidden] { display: none }
+#midiReadout { padding: 18px; border-radius: 12px; background: #10151c; text-align: center; color: var(--muted); font-size: 14px }
+#liveNotes { display: block; font-size: 28px; color: var(--mint); overflow-wrap: anywhere }
+#sustain { display: block; margin: 6px auto }
+#lesson button:disabled { opacity: .58 }
+#sources .modes { max-width: 100% }
+@media(max-width: 520px) { #sources .modes { width: 100% } }
+#remotePanel { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin-bottom: 16px; font-size: 14px }
+#remoteStatus { color: var(--mint) }

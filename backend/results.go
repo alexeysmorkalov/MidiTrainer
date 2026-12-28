@@ -59,6 +59,7 @@ type entry struct {
 	expires time.Time
 }
 type exchange struct {
+	stations map[[32]byte]*station
 	sync.Mutex
 	items      map[[32]byte]entry
 	now        func() time.Time
@@ -68,10 +69,15 @@ type exchange struct {
 }
 
 func newExchange() *exchange {
-	return &exchange{items: make(map[[32]byte]entry), now: time.Now}
+	return &exchange{stations: make(map[[32]byte]*station), items: make(map[[32]byte]entry), now: time.Now}
 }
 
 func (s *exchange) purge(now time.Time) {
+	for k, st := range s.stations {
+		if now.Sub(st.Seen) >= 2*time.Minute {
+			delete(s.stations, k)
+		}
+	}
 	s.lessons = slices.DeleteFunc(s.lessons, func(l savedLesson) bool { return !now.Before(l.result.Received.Add(lifetime)) })
 	for k, v := range s.items {
 		if !now.Before(v.expires) {

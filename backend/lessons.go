@@ -2,7 +2,6 @@ package main
 
 import (
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -14,6 +13,7 @@ import (
 
 // Each beat records the timing of the correct attack, or null if missed.
 type lesson struct {
+	Source   string    `json:"source,omitempty"`
 	ID       string    `json:"id"`
 	Task     string    `json:"task"`
 	BPM      int       `json:"bpm"`
@@ -31,6 +31,9 @@ var tokenPattern = regexp.MustCompile("^[a-f0-9]{64}$")
 var idPattern = regexp.MustCompile("^[a-f0-9]{32}$")
 
 func (l lesson) valid() bool {
+	if l.Source != "" && l.Source != "screen" && l.Source != "midi" {
+		return false
+	}
 	if !idPattern.MatchString(l.ID) || (l.Task != "transition" && l.Task != "pulse") ||
 		l.BPM < 40 || l.BPM > 140 || len(l.Offsets) != 12 || l.Extra < 0 || l.Extra > 1000 || l.Wrong < 0 || l.Wrong > l.Extra {
 		return false
@@ -52,8 +55,7 @@ func (s *exchange) lessonsAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	// The tablet gets only the hexadecimal digest of the teacher's random secret.
 	if r.Method == "GET" {
-		digest := sha256.Sum256([]byte(token))
-		key := sha256.Sum256([]byte(hex.EncodeToString(digest[:])))
+		key := teacherChannel(token)
 		s.Lock()
 		s.purge(s.now())
 		list := []lesson{}

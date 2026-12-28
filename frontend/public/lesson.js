@@ -1,4 +1,6 @@
-import { score, target } from "./score.js";
+import { setupControl } from "./control.js";
+import { setupInstrument } from "./instrument.js";
+import { midiHits, score, target } from "./score.js";
 const el = (id) => document.getElementById(id);
 const input = (id) => el(id);
 const task = el("task");
@@ -26,9 +28,32 @@ let frame = 0;
 let origin = Infinity;
 let period = 0;
 let hits = [];
+let attacks = [];
 let running = false;
+let interrupted = false;
 let pending = "";
 let lastBeat = -5;
+function updateStart() {
+    start.disabled = !running && (!instrument.ready || retry.disabled);
+}
+const instrument = setupInstrument(attack => {
+    const at = attack.at - origin;
+    if (running && at >= -period / 2 && at < 11.5 * period && attacks.length < 1000) {
+        attacks.push({ ...attack, at });
+    }
+}, () => {
+    if (running) {
+        finish(false);
+        interrupted = true;
+        cue.textContent = "Потерян MIDI-вход · попытка отменена";
+    }
+}, () => {
+    if (interrupted && instrument.ready) {
+        interrupted = false;
+        preview();
+    }
+    updateStart();
+});
 function preview() {
     cells.forEach((cell, i) => {
         cell.textContent = target(task.value, i) ? "C" : "C4";
@@ -39,6 +64,15 @@ function preview() {
 }
 task.onchange = tempo.onchange = preview;
 preview();
+if (linked)
+    setupControl(writer, () => ({
+        task: task.value, bpm: tempo.valueAsNumber, running,
+        source: !instrument.ready ? "waiting" : instrument.real ? "midi" : "screen",
+    }), command => {
+        task.value = command.task;
+        tempo.value = String(command.bpm);
+        preview();
+    });
 function scheduleClicks(ctx) {
     const first = ctx.currentTime + 0.25;
     origin = performance.now() + (first - ctx.currentTime + (ctx.outputLatency || 0)) * 1000 + 4 * period;
@@ -76,7 +110,8 @@ async function deliver() {
     }
     finally {
         retry.hidden = !pending;
-        retry.disabled = start.disabled = false;
+        retry.disabled = false;
+        updateStart();
     }
 }
 retry.onclick = deliver;
@@ -84,6 +119,7 @@ window.addEventListener("online", deliver);
 function finish(done) {
     cancelAnimationFrame(frame);
     running = false;
+    instrument.lock(false);
     origin = Infinity;
     void audio?.close();
     audio = undefined;
@@ -95,6 +131,8 @@ function finish(done) {
         cue.textContent = "Остановлено · результат не отправлен";
         return;
     }
+    if (instrument.real)
+        hits = midiHits(attacks, tempo.valueAsNumber);
     const result = score(task.value, tempo.valueAsNumber, hits);
     const offsets = result.offsetsMs.filter((v) => v !== null);
     const accurate = offsets.filter(v => Math.abs(v) <= 80).length;
@@ -112,7 +150,7 @@ function finish(done) {
     ].filter(Boolean).join(" · ") + ". Минус — раньше, плюс — позже (мс), × — нет верного нажатия. Допуск ±80 мс.";
     if (linked && input("auto").checked) {
         const id = crypto.randomUUID().replaceAll("-", "");
-        pending = JSON.stringify({ ...result, id });
+        pending = JSON.stringify({ ...result, id, source: instrument.real ? "midi" : "screen" });
         void deliver();
     }
     else
@@ -140,13 +178,15 @@ start.onclick = async () => {
     retry.hidden = true;
     notice.textContent = "";
     hits = [];
+    attacks = [];
+    instrument.lock(true);
     lastBeat = -5;
     period = 60000 / tempo.valueAsNumber;
     running = true;
     start.textContent = "Стоп";
     task.disabled = tempo.disabled = input("auto").disabled = input("sound").disabled = true;
     document.body.classList.add("playing");
-    if (el("pads").getBoundingClientRect().bottom > innerHeight)
+    if (el(instrument.real ? "midiReadout" : "pads").getBoundingClientRect().bottom > innerHeight)
         el("options").scrollIntoView();
     if (input("sound").checked) {
         try {
@@ -176,7 +216,7 @@ for (const id of ["single", "triad"]) {
     const pad = el(id);
     const tap = (time) => {
         const at = time - origin;
-        if (!running || at < -period / 2 || at >= 11.5 * period || hits.length >= 1000)
+        if (instrument.real || !running || at < -period / 2 || at >= 11.5 * period || hits.length >= 1000)
             return;
         hits.push({ at, chord: id === "triad" });
         pad.animate([{ background: "#6cf0bc" }, { background: "#28323e" }], 140);

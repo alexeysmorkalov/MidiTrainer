@@ -1,0 +1,168 @@
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+)
+
+// A tablet link can report state and acknowledge commands. Only the original
+// teacher secret can address that link. No MCP diagnostic ID grants access.
+func teacherChannel(secret string) [32]byte {
+	digest := sha256.Sum256([]byte(secret))
+	return sha256.Sum256([]byte(hex.EncodeToString(digest[:])))
+}
+
+type settings struct {
+	Task string `json:"task"`
+	BPM  int    `json:"bpm"`
+}
+
+func (s settings) valid() bool {
+	return (s.Task == "pulse" || s.Task == "transition") && s.BPM >= 40 && s.BPM <= 140
+}
+
+type heartbeat struct {
+	settings
+	Tab     string `json:"tab"`
+	Source  string `json:"source"`
+	Running bool   `json:"running"`
+	Ack     string `json:"ack"`
+}
+type assignment struct {
+	settings
+	Tab string `json:"tab"`
+	ID  string `json:"id"`
+}
+type command struct {
+	assignment
+	Until time.Time `json:"until"`
+	State string    `json:"state"`
+}
+type station struct {
+	Device  heartbeat `json:"device"`
+	Seen    time.Time `json:"seen"`
+	Command *command  `json:"command,omitempty"`
+	recent  []string
+}
+
+func (s *exchange) control(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok || !tokenPattern.MatchString(token) {
+		w.WriteHeader(401)
+		return
+	}
+	var update heartbeat
+	var order assignment
+	key := teacherChannel(token)
+	if r.Method != "GET" {
+		if r.Header.Get("Content-Type") != "application/json" || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+			w.WriteHeader(403)
+			return
+		}
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+		dec.DisallowUnknownFields()
+		switch r.Method {
+		case "POST":
+			key = sha256.Sum256([]byte(token))
+			if dec.Decode(&update) != nil || !update.settings.valid() || !idPattern.MatchString(update.Tab) ||
+				(update.Ack != "" && !idPattern.MatchString(update.Ack)) ||
+				(update.Source != "screen" && update.Source != "midi" && update.Source != "waiting") {
+				w.WriteHeader(400)
+				return
+			}
+		case "PUT":
+			if dec.Decode(&order) != nil || !order.settings.valid() || !idPattern.MatchString(order.Tab) || !idPattern.MatchString(order.ID) {
+				w.WriteHeader(400)
+				return
+			}
+		default:
+			w.WriteHeader(405)
+			return
+		}
+		if dec.Decode(new(any)) != io.EOF {
+			w.WriteHeader(400)
+			return
+		}
+	}
+	body, status := s.syncStation(key, r.Method, update, order)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	if body != nil {
+		_, _ = w.Write(body)
+	}
+}
+
+const onlineWindow = 10 * time.Second
+
+func (s *exchange) syncStation(key [32]byte, method string, h heartbeat, a assignment) ([]byte, int) {
+	s.Lock()
+	defer s.Unlock()
+	now := s.now().UTC()
+	s.purge(now)
+	st := s.stations[key]
+	if st == nil {
+		if method != "POST" {
+			return nil, 404
+		}
+		if len(s.stations) >= capacity {
+			return nil, 429
+		}
+		st = &station{}
+		s.stations[key] = st
+	}
+	online := now.Sub(st.Seen) < onlineWindow
+	if cmd := st.Command; cmd != nil && cmd.State == "pending" && !now.Before(cmd.Until) {
+		cmd.State = "expired"
+	}
+	switch method {
+	case "POST":
+		if st.Device.Tab != h.Tab {
+			if online {
+				return nil, 409
+			}
+			*st = station{}
+		}
+		st.Device = h
+		st.Seen = now
+		if cmd := st.Command; cmd != nil && cmd.State == "pending" && h.Ack == cmd.ID && h.settings == cmd.settings {
+			cmd.State = "applied"
+		}
+	case "PUT":
+		if !online || st.Device.Tab != a.Tab {
+			return nil, 409
+		}
+		if st.Command == nil || st.Command.assignment != a {
+			if st.Command != nil && st.Command.State == "pending" {
+				return nil, 409
+			}
+			for _, id := range st.recent {
+				if id == a.ID {
+					return nil, 409
+				}
+			}
+			st.recent = append(st.recent, a.ID)
+			if len(st.recent) > 64 {
+				st.recent = st.recent[1:]
+			}
+			st.Command = &command{a, now.Add(45 * time.Second), "pending"}
+		}
+	}
+	if method == "POST" {
+		body, _ := json.Marshal(struct {
+			Command *command  `json:"command"`
+			Now     time.Time `json:"now"`
+		}{st.Command, now})
+		return body, 200
+	}
+	body, _ := json.Marshal(struct {
+		*station
+		Online bool `json:"online"`
+	}{st, online})
+	return body, 200
+}
