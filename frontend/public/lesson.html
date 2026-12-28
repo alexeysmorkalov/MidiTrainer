@@ -19,6 +19,18 @@
       </select>
     </div>
     <section>
+      <div id="sources">
+        <div class="modes">
+          <button id="useScreen">Экран</button>
+          <button id="useMidi">MIDI-пианино</button>
+        </div>
+        <span id="midiStatus" role="status"></span>
+        <select id="midiPort" aria-label="MIDI-вход" hidden></select>
+      </div>
+      <div id="remotePanel" hidden>
+        <label><input id="remote" type="checkbox"> Принимать задания из облачного чата</label>
+        <span id="remoteStatus" role="status">Управление выключено</span>
+      </div>
       <div id="options">
         <label>Темп <input id="tempo" type="number" min="40" max="140" value="75" required> BPM</label>
         <label><input id="sound" type="checkbox" checked> Метроном</label>
@@ -26,18 +38,24 @@
       </div>
       <div id="cue" role="status"></div>
       <div id="beats"></div>
+      <div id="midiReadout" hidden>
+        <strong id="liveNotes"></strong>
+        <span id="lastMidi"></span>
+        <span id="sustain"></span>
+        <div>До — C4 (60) · Аккорд C — C4, E4, G4 (60, 64, 67)</div>
+      </div>
       <div id="pads">
         <button id="single">C4<small>До</small></button>
         <button id="triad">Аккорд C<small>До · Ми · Соль</small></button>
       </div>
       <div id="summaryLesson" aria-live="polite"></div>
       <div id="delivery">
-        <label id="consent" hidden><input type="checkbox" id="auto" checked> После финиша отправить преподавателю темп, отклонения и ошибки. Хранение до 2 часов.</label>
+        <label id="consent" hidden><input type="checkbox" id="auto" checked> Отправлять преподавателю тип ввода, темп, отклонения и ошибки. Ноты остаются на устройстве. Хранение до 2 часов.</label>
         <span id="notice" role="status"></span>
         <button id="retry" hidden>Повторить отправку</button>
       </div>
     </section>
-    <footer>Виртуальные клавиши · 4 щелчка отсчёта, затем 12 долей. Нажимайте один раз на каждую долю.</footer>
+    <footer>4 доли отсчёта, затем 12 долей. Сыграйте один раз на каждую долю.</footer>
   </main>
 </body>
 </html>

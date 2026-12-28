@@ -168,3 +168,27 @@ test("12 долей с переходом на аккорды, раннее и �
   assert.equal(target("pulse", 10), false);
   assert.equal(score("pulse", 120, [{at: 4500, chord: false}]).offsetsMs[9], 0);
 });
+
+import { midiHits } from "./public/score.js";
+
+test("MIDI — 8 атак C4, затем 4 аккорда с разбросом нажатий", () => {
+  const notes = [];
+  for (let i = 0; i < 12; i++) {
+    const pitches = i < 8 ? [60] : [67, 60, 64];
+    pitches.forEach((note, j) => notes.push({ note, at: i * 800 + j * 30, channel: 1 }));
+  }
+  const result = score("transition", 75, midiHits(notes, 75));
+  assert.deepEqual(result.offsetsMs, Array(12).fill(0));
+  assert.equal(result.extra, 0);
+});
+
+test("MIDI — чужая нота, повтор, неполное трезвучие и разные каналы", () => {
+  const notes = [[0, 61], [800, 60], [814, 60], [6400, 60], [6420, 64], [6440, 67, 2],
+                 [7200, 60], [7210, 64], [7320, 67], [8000, 60], [8010, 64], [8020, 67], [8030, 70]];
+  const hits = midiHits(notes.map(([at, note, channel = 1]) => ({at, note, channel})), 75);
+  const result = score("transition", 75, hits);
+  assert.equal(result.offsetsMs[1], 0);
+  assert.equal(result.offsetsMs.filter(v => v !== null).length, 1);
+  assert.equal(result.wrong, 6);
+  assert.equal(result.extra, 7);
+});
