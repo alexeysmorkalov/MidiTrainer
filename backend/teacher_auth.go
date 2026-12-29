@@ -85,7 +85,9 @@ func scopeOf(raw string) string {
 	return ""
 }
 
-var consent = template.Must(template.New("consent").Parse(`<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MidiTrainer · доступ</title>
+// The proxy sets no-referrer. For a form POST Chromium would then send
+// Origin: null. Keep the consent URL query private but send the exact origin.
+var consent = template.Must(template.New("consent").Parse(`<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="referrer" content="strict-origin"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MidiTrainer · доступ</title>
 <h1>Подключить ChatGPT к уроку?</h1>
 <p>ChatGPT сможет читать состояние урока и получать результаты дистанционных попыток.{{if .Control}} Также сможет назначать задания, включать образец, запускать и останавливать упражнение.{{end}}</p>
 <p>Доступ на 12 часов с момента выдачи кода или до перезапуска сервера. Для отмены закройте страницу.</p>
@@ -100,7 +102,11 @@ func allowedRedirect(uri string) bool { return uri == redirect || uri == pluginR
 func (a *teacherAuth) authorize(w http.ResponseWriter, r *http.Request) {
 	p := r.URL.Query()
 	if r.Method == "POST" {
-		if r.Header.Get("Origin") != issuer || r.ParseForm() != nil {
+		if r.Header.Get("Origin") != issuer {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if r.ParseForm() != nil {
 			invalid(w)
 			return
 		}

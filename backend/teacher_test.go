@@ -65,7 +65,10 @@ func TestTeacherOAuth(t *testing.T) {
 			callback, other = other, callback
 		}
 		p := url.Values{"client_id": {clientID}, "resource": {resource}, "scope": {scope}, "response_type": {"code"}, "state": {"one"}, "redirect_uri": {callback}, "code_challenge_method": {"S256"}, "code_challenge": {challenge(v)}}
-		send("GET", "/oauth/authorize?"+p.Encode(), "", "", 200)
+		page := send("GET", "/oauth/authorize?"+p.Encode(), "", "", 200)
+		if !strings.Contains(page.Body.String(), `<meta name="referrer" content="strict-origin">`) {
+			t.Fatal("form POST must preserve Origin without exposing the authorization query")
+		}
 		p.Set("accept", "yes")
 		p.Set("pair", pair)
 		p.Set("redirect_uri", callback+"/bad")
@@ -178,6 +181,20 @@ func TestTeacherRejectsOtherOrigins(t *testing.T) {
 		handler.ServeHTTP(w, r)
 		if w.Code != 403 {
 			t.Fatalf("unexpected %d", w.Code)
+		}
+	}
+}
+
+func TestConsentRejectsOpaqueAndForeignOrigins(t *testing.T) {
+	handler := routes(newExchange())
+	for _, origin := range []string{"null", "https://unrelated.example", "https://chatgpt.com", ""} {
+		req := httptest.NewRequest("POST", issuer+"/oauth/authorize", strings.NewReader("accept=yes"))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Origin", origin)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("origin %q: %d", origin, w.Code)
 		}
 	}
 }
