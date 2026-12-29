@@ -12,6 +12,11 @@ import (
 )
 
 func TestTeacherOAuth(t *testing.T) {
+	t.Run("lesson", func(t *testing.T) { checkTeacherOAuth(t, false) })
+	t.Run("pairing", func(t *testing.T) { checkTeacherOAuth(t, true) })
+}
+
+func checkTeacherOAuth(t *testing.T, pairing bool) {
 	s := newExchange()
 	now := time.Now()
 	s.now = func() time.Time { return now }
@@ -57,8 +62,21 @@ func TestTeacherOAuth(t *testing.T) {
 	send("POST", "/oauth/register", "", `{"redirect_uris":["https://invalid.example/"]}`, 400)
 	send("POST", "/oauth/register", "", `{"redirect_uris":["`+redirect+`"]}`, 201)
 	send("POST", "/api/teacher-access", strings.Repeat("b", 64), `{"action":"pair","scope":"lesson.read"}`, 409)
+	stage := func(key, want string) {
+		if !pairing {
+			return
+		}
+		t.Helper()
+		got := obj(send("POST", "/api/teacher-access", key, `{"action":"status"}`, 200))
+		if len(got) != 1 || got["stage"] != want {
+			t.Fatalf("status %v, want %s", got, want)
+		}
+	}
+	stage(owner, "unknown")
 	authorize := func(scope string) fields {
 		pair := obj(send("POST", "/api/teacher-access", owner, `{"action":"pair","scope":"`+scope+`"}`, 201))["pair"].(string)
+		stage(owner, "pair_issued")
+		stage(strings.Repeat("b", 64), "unknown")
 		v := randomID()
 		callback, other := redirect, pluginRedirect
 		if scope == bothScopes {
@@ -81,21 +99,25 @@ func TestTeacherOAuth(t *testing.T) {
 		}
 		w := send("POST", "/oauth/authorize", "", p.Encode(), 303)
 		send("POST", "/oauth/authorize", "", p.Encode(), 400)
+		stage(owner, "redirect_issued")
 		location, err := url.Parse(w.Header().Get("Location"))
 		if err != nil || !strings.HasPrefix(location.String(), callback+"?") || location.Query().Get("iss") != issuer || location.Query().Get("state") != "one" {
 			t.Fatal("callback")
 		}
 		f := url.Values{"client_id": {clientID}, "redirect_uri": {callback}, "resource": {resource}, "grant_type": {"authorization_code"}, "code": {location.Query().Get("code")}, "code_verifier": {randomID()}}
 		send("POST", "/oauth/token", "", f.Encode(), 400)
+		stage(owner, "token_pkce")
 		f.Set("code_verifier", v)
 		f.Set("redirect_uri", other)
 		send("POST", "/oauth/token", "", f.Encode(), 400)
 		f.Set("redirect_uri", callback)
 		f.Set("resource", issuer+"/mcp")
 		send("POST", "/oauth/token", "", f.Encode(), 400)
+		stage(owner, "token_resource")
 		f.Set("resource", resource)
 		resp := obj(send("POST", "/oauth/token", "", f.Encode(), 200))
 		send("POST", "/oauth/token", "", f.Encode(), 400)
+		stage(owner, "token_issued")
 		return resp
 	}
 	rpc := func(token, method, params string) string {
@@ -103,6 +125,13 @@ func TestTeacherOAuth(t *testing.T) {
 	}
 	read := authorize(readScope)["access_token"].(string)
 	list := rpc(read, "tools/list", "{}")
+	if pairing {
+		stage(owner, "mcp_received")
+		now = now.Add(15 * time.Minute)
+		stage(owner, "unknown")
+		return
+	}
+
 	for _, name := range []string{"get_lesson_status", "start_exercise", "stop_exercise", "get_result", "play_example", "set_exercise"} {
 		if !strings.Contains(list, name) {
 			t.Fatalf("missing %s", name)
