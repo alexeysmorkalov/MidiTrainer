@@ -40,7 +40,7 @@ type teacherInput struct {
 	Request  string    `json:"request_id" jsonschema:"Unique label for this instruction. Reuse only on retry, e.g. run-12."`
 	BPM      int       `json:"bpm,omitempty" jsonschema:"40 to 140. Omit to keep tempo."`
 	Task     string    `json:"task,omitempty" jsonschema:"pulse or transition. Omit to keep exercise or supply exercise instead."`
-	Exercise *exercise `json:"exercise,omitempty" jsonschema:"Custom 1-4 complete bars of 4/4. id lowercase ASCII, revision positive, title up to 48 characters, hand right (60-72) or left (48-60). Each step has beats 1,2,4 within a bar and notes 0-4 ascending unique MIDI numbers. Empty array is rest."`
+	Exercise *exercise `json:"exercise,omitempty" jsonschema:"Custom 1-4 complete bars of 4/4. id lowercase ASCII, revision positive, title up to 48 characters, hand right (60-72) or left (48-60). Default steps have beats 1,2,4. With rhythm use beats=1 within a bar and notes 0-4 ascending unique MIDI numbers. Empty array is rest."`
 }
 type requestOnly struct {
 	Request string `json:"request_id" jsonschema:"Unique label for this instruction. Reuse only on retry."`
@@ -109,6 +109,9 @@ func (s *exchange) dispatch(ctx context.Context, action string, in teacherInput)
 	if in.Exercise != nil {
 		a.Task = "custom"
 		a.Exercise = in.Exercise
+	}
+	if a.needsModes() && !st.Device.LessonModes {
+		return nil, errors.New("Для этого ритма нужен MidiTrainer 0.8.")
 	}
 	if !a.settings.valid() {
 		return nil, errors.New("Недопустимый темп или упражнение.")

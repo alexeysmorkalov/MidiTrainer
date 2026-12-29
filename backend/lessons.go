@@ -13,6 +13,7 @@ import (
 
 // Each expected onset records the timing of the correct attack, or null if missed.
 type lesson struct {
+	Rhythm       string    `json:"rhythm,omitempty"`
 	AssignmentID string    `json:"assignmentId,omitempty"`
 	ExerciseID   string    `json:"exerciseId,omitempty"`
 	Revision     int       `json:"revision,omitempty"`
@@ -41,13 +42,17 @@ func (l lesson) valid() bool {
 	if l.AssignmentID != "" && !idPattern.MatchString(l.AssignmentID) {
 		return false
 	}
+	units := division(l.Rhythm)
+	if units == 0 || (l.Rhythm != "" && l.Task != "custom") {
+		return false
+	}
 	if l.Task == "custom" {
-		if !exerciseID.MatchString(l.ExerciseID) || l.Revision < 1 || l.Revision > 1000000 || len(l.Targets) == 0 || len(l.Targets) > 16 || len(l.Targets) != len(l.Offsets) {
+		if !exerciseID.MatchString(l.ExerciseID) || l.Revision < 1 || l.Revision > 1000000 || len(l.Targets) == 0 || len(l.Targets) > 16*units || len(l.Targets) != len(l.Offsets) {
 			return false
 		}
 		prev := -1
 		for _, beat := range l.Targets {
-			if beat <= prev || beat >= 16 {
+			if beat <= prev || beat >= 16*units || (l.Rhythm == "shuffle" && beat%3 == 1) {
 				return false
 			}
 			prev = beat

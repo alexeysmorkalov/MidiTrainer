@@ -249,7 +249,7 @@ class Trainer(app: Application) : AndroidViewModel(app) {
     private fun record(a: Attack) {
         if (!running || !ready || demo || attacks.size >= 1000) return
         val at = (track?.position() ?: return) + a.ms - System.nanoTime()/1e6
-        if (at >= -0.5*current.period && at < (current.score.beats-0.5)*current.period) attacks.add(a.copy(ms=at))
+        if (at >= -0.5*current.unitMs && at < (current.score.beats-0.5)*current.unitMs) attacks.add(a.copy(ms=at))
     }
 
     fun stop(reason: String = "Попытка остановлена") {
@@ -299,7 +299,8 @@ class Trainer(app: Application) : AndroidViewModel(app) {
                 var lastStep = -1
                 val deadline = SystemClock.elapsedRealtime() + timeline.durationMs.toLong() + 2000
                 while (true) {
-                    val pos = sound.position() / setup.period
+                    val ms = sound.position()
+                    val pos = ms / (if (ms < 0) setup.period else setup.unitMs)
                     if (pos >= timeline.beats) break
                     check(SystemClock.elapsedRealtime() < deadline)
                     val indexBeat = floor(pos).toInt().coerceAtLeast(-4)
@@ -309,7 +310,7 @@ class Trainer(app: Application) : AndroidViewModel(app) {
                     if (yamaha && pos >= 0) {
                         val index = setup.score.starts.indexOfLast { it <= beat }
                         val step = setup.score.steps[index]
-                        val off = setup.score.starts[index] + 0.9*step.beats
+                        val off = setup.score.starts[index] + 0.9*setup.score.length(index)
                         if (index != lastStep) {
                             midi.endChord()
                             if (pos < off && !midi.beginChord(step.notes)) {

@@ -61,6 +61,10 @@ type assignment struct {
 	ID  string `json:"id"`
 }
 
+func (a assignment) needsModes() bool {
+	return a.Mode != "" || (a.Exercise != nil && a.Exercise.Rhythm != "")
+}
+
 func (a assignment) validAction() bool {
 	if a.Mode != "" && (a.Action != "demo" || a.Mode != "echo") {
 		return false
@@ -188,7 +192,7 @@ func (s *exchange) syncWithVoice(key [32]byte, method string, h heartbeat, a ass
 		if cmd := st.Command; cmd != nil && cmd.State == "pending" {
 			same := reflect.DeepEqual(h.settings, cmd.settings)
 			switch {
-			case cmd.Mode != "" && !h.LessonModes:
+			case cmd.needsModes() && !h.LessonModes:
 				cmd.State = "cancelled"
 			case cmd.Repeats > 1 && h.MaxDemoPlays < cmd.Repeats:
 				cmd.State = "cancelled"
@@ -207,7 +211,7 @@ func (s *exchange) syncWithVoice(key [32]byte, method string, h heartbeat, a ass
 			}
 		}
 	case "PUT":
-		if a.Mode != "" && !st.Device.LessonModes {
+		if a.needsModes() && !st.Device.LessonModes {
 			return nil, 409
 		}
 		if a.Repeats > 1 && st.Device.MaxDemoPlays < a.Repeats {

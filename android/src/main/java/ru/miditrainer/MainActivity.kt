@@ -86,7 +86,7 @@ private fun LessonScreen(t: Trainer) {
                 Column(Modifier.weight(1f)) {
                     Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                     Text((if (score.hand == "right") "Правая" else "Левая") +
-                        " рука" + (if (t.playMode == "echo") " · пара ${t.demoPass}/${t.demoPlays}" else if (t.demo) " · образец ${t.demoPass}/${t.demoPlays}" else ""), color = muted, fontSize = 13.sp)
+                        " рука" + (if (score.division > 1) " · ${score.rhythmLabel}" else "") + (if (t.playMode == "echo") " · пара ${t.demoPass}/${t.demoPlays}" else if (t.demo) " · образец ${t.demoPass}/${t.demoPlays}" else ""), color = muted, fontSize = 13.sp)
                 }
                 if (!t.running) {
                     if (t.drill != null) {
@@ -148,16 +148,16 @@ private fun LessonScreen(t: Trainer) {
             t.result?.let { result ->
                 val tip = result.correction(config.score)
                 val part = t.drill
-                Text(tip?.label(part?.bar ?: 0) ?: "Все удары в пределах ±80 мс, без лишних нот.",
+                Text(tip?.label(part?.bar ?: 0, config.score.division) ?: "Все удары в пределах ±80 мс, без лишних нот.",
                     color = if (tip == null) mint else Color(0xFFFFC77A),fontWeight = FontWeight.Bold)
                 if (part == null && t.comparison.isNotEmpty()) Text(t.comparison,color = mint)
                 Text("мс · − раньше, + позже, × пропуск",fontSize = 13.sp,color = muted)
-                if (part == null && config.score.beats > 4) {
+                if (part == null && config.score.quarters > 4) {
                     Row(Modifier.horizontalScroll(rememberScrollState()),
                         verticalAlignment = Alignment.CenterVertically) {
                         Text("Разобрать",color = muted)
-                        config.score.targets.map { it/4 }.distinct().forEach { bar ->
-                            if (tip != null && tip.beat/4 == bar) {
+                        config.score.targets.map { it/config.score.barUnits }.distinct().forEach { bar ->
+                            if (tip != null && tip.beat/config.score.barUnits == bar) {
                                 Button(onClick = { t.focus(bar) }) { Text("Такт ${bar+1}") }
                             } else TextButton(onClick = { t.focus(bar) }) { Text("Такт ${bar+1}") }
                         }
