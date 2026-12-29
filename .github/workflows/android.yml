@@ -1,0 +1,40 @@
+name: Android
+on:
+  pull_request:
+    paths: ['android/**', 'backend/**', '.github/workflows/android.yml']
+  push:
+    branches: [main]
+    paths: ['android/**', 'backend/**', '.github/workflows/android.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tablet:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: stable
+          cache: false
+      - name: Test lesson transport and build APK
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          go build -o "$RUNNER_TEMP/trainer" ./backend
+          "$RUNNER_TEMP/trainer" &
+          pid=$!
+          trap 'kill "$pid"' EXIT
+          cd android
+          MIDI_LOCAL_TEST=1 ./gradlew --no-daemon testDebugUnitTest assembleDebug
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: MidiTrainer-debug
+          path: android/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
