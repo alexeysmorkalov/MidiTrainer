@@ -46,6 +46,7 @@ type grant struct {
 	Until      time.Time
 }
 type ticket struct {
+	Retry bool
 	grant
 	Kind, Challenge, Redirect string
 	Expiry                    time.Time
@@ -99,7 +100,7 @@ var consent = template.Must(template.New("consent").Parse(`<!doctype html><html 
 <p>ChatGPT сможет читать состояние урока и получать результаты дистанционных попыток.{{if .Control}} Также сможет назначать задания, включать образец, запускать и останавливать упражнение.{{end}}</p>
 <p>Доступ на 12 часов с момента выдачи кода или до перезапуска сервера. Для отмены закройте страницу.</p>
 <form method="post" action="/oauth/authorize">{{range $k,$v := .Params}}<input type="hidden" name="{{$k}}" value="{{$v}}">{{end}}
-<label>Одноразовый код владельца урока <input name="pair" type="password" required autocomplete="off"></label>
+<label>Код привязки владельца урока <input name="pair" type="password" required autocomplete="off"></label>
 <p>Вводите код только на этой странице. Не отправляйте его в чат.</p><button name="accept" value="yes">Разрешить доступ</button></form></html>`))
 var challengeRE = regexp.MustCompile("^[A-Za-z0-9_-]{43}$")
 var verifierRE = regexp.MustCompile("^[A-Za-z0-9._~-]{43,128}$")
@@ -146,10 +147,15 @@ func (a *teacherAuth) authorize(w http.ResponseWriter, r *http.Request) {
 		invalid(w)
 		return
 	}
-	delete(a.entries, digest(raw))
+	if t.Retry {
+		// Keep just the newest PKCE-bound exchange for this pairing.
+		maps.DeleteFunc(a.entries, func(_ [32]byte, old ticket) bool { return old.Kind == "code" && old.progress == t.progress })
+	} else {
+		delete(a.entries, digest(raw))
+	}
 	t.progress.stage = "redirect_issued"
 	t.Scope = scope
-	code := a.issue(ticket{grant: t.grant, Kind: "code", Redirect: p.Get("redirect_uri"), Challenge: p.Get("code_challenge")}, time.Minute)
+	code := a.issue(ticket{grant: t.grant, Kind: "code", Redirect: p.Get("redirect_uri"), Challenge: p.Get("code_challenge")}, min(time.Minute, t.Expiry.Sub(a.now())))
 	q := url.Values{"code": {code}, "iss": {issuer}, "state": {p.Get("state")}}
 	w.Header().Set("Location", p.Get("redirect_uri")+"?"+q.Encode())
 	w.WriteHeader(303)
@@ -208,6 +214,7 @@ func (a *teacherAuth) token(w http.ResponseWriter, r *http.Request) {
 		maps.DeleteFunc(a.entries, func(_ [32]byte, other ticket) bool { return other.Kind == "access" && other.History == t.History })
 	}
 	if kind == "code" {
+		maps.DeleteFunc(a.entries, func(_ [32]byte, old ticket) bool { return old.Kind == "pair" && old.progress == t.progress })
 		t.progress.stage = "token_issued"
 	}
 	access := a.issue(ticket{grant: t.grant, Kind: "access"}, ttl)
@@ -286,7 +293,10 @@ func registerTeacher(mux *http.ServeMux, s *exchange) {
 			return
 		}
 		key := teacherChannel(raw)
-		var req struct{ Action, Scope string }
+		var req struct {
+			Action, Scope string
+			Retry         bool
+		}
 		if json.NewDecoder(r.Body).Decode(&req) != nil {
 			invalid(w)
 			return
@@ -322,14 +332,14 @@ func registerTeacher(mux *http.ServeMux, s *exchange) {
 			w.WriteHeader(409)
 			return
 		}
-		maps.DeleteFunc(a.entries, func(_ [32]byte, t ticket) bool { return t.Key == key && t.Kind == "pair" })
+		maps.DeleteFunc(a.entries, func(_ [32]byte, t ticket) bool { return t.Key == key && (t.Kind == "pair" || t.Kind == "code") })
 		if len(a.entries) >= 512 || (len(a.latest) >= 512 && a.latest[key] == nil) {
 			w.WriteHeader(429)
 			return
 		}
 		p := &progress{stage: "pair_issued", expires: a.now().Add(15 * time.Minute)}
 		a.latest[key] = p
-		raw = a.issue(ticket{grant: grant{p, &sessionHistory{issued: make(map[string]assignment), input: make(map[string][32]byte)}, key, tab, scope, a.now().Add(12 * time.Hour)}, Kind: "pair"}, 10*time.Minute)
+		raw = a.issue(ticket{grant: grant{p, &sessionHistory{issued: make(map[string]assignment), input: make(map[string][32]byte)}, key, tab, scope, a.now().Add(12 * time.Hour)}, Kind: "pair", Retry: req.Retry}, 10*time.Minute)
 		respond(w, 201, fields{"pair": raw, "expires_in": 600})
 	}))
 	transport := teacherTransport(s)

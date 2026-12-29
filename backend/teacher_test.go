@@ -74,7 +74,7 @@ func checkTeacherOAuth(t *testing.T, pairing bool) {
 	}
 	stage(owner, "unknown")
 	authorize := func(scope string) fields {
-		pair := obj(send("POST", "/api/teacher-access", owner, `{"action":"pair","scope":"`+scope+`"}`, 201))["pair"].(string)
+		pair := obj(send("POST", "/api/teacher-access", owner, `{"action":"pair","retry":`+fmt.Sprint(pairing)+`,"scope":"`+scope+`"}`, 201))["pair"].(string)
 		stage(owner, "pair_issued")
 		stage(strings.Repeat("b", 64), "unknown")
 		v := randomID()
@@ -98,7 +98,17 @@ func checkTeacherOAuth(t *testing.T, pairing bool) {
 			p.Set("scope", scope)
 		}
 		w := send("POST", "/oauth/authorize", "", p.Encode(), 303)
-		send("POST", "/oauth/authorize", "", p.Encode(), 400)
+		if pairing {
+			old, err := url.Parse(w.Header().Get("Location"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			w = send("POST", "/oauth/authorize", "", p.Encode(), 303)
+			stale := url.Values{"client_id": {clientID}, "resource": {resource}, "grant_type": {"authorization_code"}, "redirect_uri": {callback}, "code_verifier": {v}, "code": {old.Query().Get("code")}}
+			send("POST", "/oauth/token", "", stale.Encode(), 400)
+		} else {
+			send("POST", "/oauth/authorize", "", p.Encode(), 400)
+		}
 		stage(owner, "redirect_issued")
 		location, err := url.Parse(w.Header().Get("Location"))
 		if err != nil || !strings.HasPrefix(location.String(), callback+"?") || location.Query().Get("iss") != issuer || location.Query().Get("state") != "one" {
@@ -115,9 +125,21 @@ func checkTeacherOAuth(t *testing.T, pairing bool) {
 		send("POST", "/oauth/token", "", f.Encode(), 400)
 		stage(owner, "token_resource")
 		f.Set("resource", resource)
+		if pairing {
+			now = now.Add(2 * time.Minute)
+			w = send("POST", "/oauth/authorize", "", p.Encode(), 303)
+			next, err := url.Parse(w.Header().Get("Location"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.Set("code", next.Query().Get("code"))
+		}
 		resp := obj(send("POST", "/oauth/token", "", f.Encode(), 200))
 		send("POST", "/oauth/token", "", f.Encode(), 400)
 		stage(owner, "token_issued")
+		if pairing {
+			send("POST", "/oauth/authorize", "", p.Encode(), 400)
+		}
 		return resp
 	}
 	rpc := func(token, method, params string) string {
@@ -129,6 +151,13 @@ func checkTeacherOAuth(t *testing.T, pairing bool) {
 		stage(owner, "mcp_received")
 		now = now.Add(15 * time.Minute)
 		stage(owner, "unknown")
+		s.syncStation(key, "POST", h, assignment{})
+		pair := obj(send("POST", "/api/teacher-access", owner, `{"action":"pair","scope":"lesson.read","retry":true}`, 201))["pair"].(string)
+		p := url.Values{"client_id": {clientID}, "resource": {resource}, "scope": {readScope}, "response_type": {"code"}, "redirect_uri": {redirect}, "code_challenge_method": {"S256"}, "code_challenge": {challenge(randomID())}, "pair": {pair}, "accept": {"yes"}}
+		now = now.Add(9 * time.Minute)
+		send("POST", "/oauth/authorize", "", p.Encode(), 303)
+		now = now.Add(time.Minute)
+		send("POST", "/oauth/authorize", "", p.Encode(), 400)
 		return
 	}
 
