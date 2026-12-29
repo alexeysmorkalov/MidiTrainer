@@ -13,7 +13,7 @@ class Trainer(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("lesson", 0)
     private val transport = Transport()
     private val tab = uid()
-    private var ack = ""
+    private var ack = prefs.getString("assignment","").orEmpty()
     private var syncJob: Job? = null
     private var playJob: Job? = null
     private var track: ClickTrack? = null
@@ -25,23 +25,35 @@ class Trainer(app: Application) : AndroidViewModel(app) {
     var connection by mutableStateOf("Локальное занятие")
     var sending by mutableStateOf(prefs.getBoolean("sending",false))
     var delivery by mutableStateOf(if (pending.isEmpty()) "" else "Сводка ожидает отправки")
-    var setup by mutableStateOf(Setup(prefs.getString("task","pulse")!!, prefs.getInt("bpm",60)))
+    val sample = Exercise.parse(JSONObject(app.assets.open("steps.json").bufferedReader().use { it.readText() }))
+    var received by mutableStateOf(prefs.getString("received",null)?.let { Exercise.parse(JSONObject(it)) })
+    var setup by mutableStateOf(Setup(prefs.getString("task","pulse")!!, prefs.getInt("bpm",60),
+        prefs.getString("exercise",null)?.let { Exercise.parse(JSONObject(it)) }))
+    var demo by mutableStateOf(false)
+    private var ready = false
+    private var external = false
     var running by mutableStateOf(false)
     var beat by mutableIntStateOf(-4)
     var summary by mutableStateOf(prefs.getString("summary","").orEmpty())
     var result by mutableStateOf<Result?>(null)
     var useMidi by mutableStateOf(false)
     val midi = UsbMidi(app, {
-        if (useMidi && running) stop("Потерян MIDI · попытка отменена")
+        if ((useMidi || external) && running) stop("Потерян MIDI · попытка отменена")
         useMidi = false
     }, { if (useMidi) record(it) })
 
-    fun configure(next: Setup) {
+    fun configure(next: Setup, assignment: String = "") {
         if (running) return
+        ack = assignment
+        if (assignment.isNotEmpty() && next.exercise != null) {
+            received = next.exercise
+            prefs.edit().putString("received",next.exercise.json().toString()).apply()
+        }
         setup = next
         result = null
         summary = ""
-        prefs.edit().remove("summary").putString("task", next.task).putInt("bpm", next.bpm).apply()
+        prefs.edit().remove("summary").putString("assignment",ack)
+            .putString("exercise",next.exercise?.json()?.toString()).putString("task", next.task).putInt("bpm", next.bpm).apply()
     }
 
     fun link(raw: String): Boolean {
@@ -68,7 +80,7 @@ class Trainer(app: Application) : AndroidViewModel(app) {
         pending.clear()
         delivery = ""
         consent(false)
-        prefs.edit().remove("token").remove("pending").apply()
+        prefs.edit().remove("assignment").remove("token").remove("pending").apply()
     }
 
     fun resume() {
@@ -92,8 +104,7 @@ class Trainer(app: Application) : AndroidViewModel(app) {
                                         order == null -> "Планшет на связи"
                                         running -> "Задание после попытки"
                                         else -> {
-                                            configure(order.setup)
-                                            ack = order.id
+                                            configure(order.setup,order.id)
                                             "Задание принято"
                                         }
                                     }
@@ -140,21 +151,29 @@ class Trainer(app: Application) : AndroidViewModel(app) {
     }
 
     private fun record(a: Attack) {
-        if (!running || attacks.size >= 1000) return
+        if (!running || !ready || demo || attacks.size >= 1000) return
         val at = (track?.position() ?: return) + a.ms - System.nanoTime()/1e6
-        if (at >= -0.5*setup.period && at < 11.5*setup.period) attacks.add(a.copy(ms=at))
+        if (at >= -0.5*setup.period && at < (setup.score.beats-0.5)*setup.period) attacks.add(a.copy(ms=at))
     }
 
     fun stop(reason: String = "Попытка остановлена") {
         playJob?.cancel()
+        if (external) midi.endChord()
+        ready = false
+        external = false
+        demo = false
         track?.stop()
         track = null
         running = false
         summary = reason
     }
 
-    fun start() {
+    fun start(listen: Boolean = false, yamaha: Boolean = false) {
         if (running || (useMidi && !midi.ready)) return
+        if (yamaha && (!listen || !midi.canSend)) return
+        demo = listen
+        external = yamaha
+        val assignment = ack
         attacks.clear()
         result = null
         summary = ""
@@ -165,17 +184,39 @@ class Trainer(app: Application) : AndroidViewModel(app) {
         track = sound
         playJob = viewModelScope.launch {
             try {
-                sound.play()
-                val deadline = SystemClock.elapsedRealtime() + (setup.period*16).toLong() + 2000
+                val samples = withContext(Dispatchers.Default) { renderAudio(setup, listen && !yamaha) }
+                sound.play(samples)
+                ready = true
+                var lastStep = -1
+                val deadline = SystemClock.elapsedRealtime() + (setup.period*(setup.score.beats+4)).toLong() + 2000
                 while (true) {
                     val pos = sound.position() / setup.period
-                    if (pos >= 11.5) break
+                    if (pos >= setup.score.beats) break
                     check(SystemClock.elapsedRealtime() < deadline)
-                    beat = floor(pos).toInt().coerceIn(-4,11)
+                    beat = floor(pos).toInt().coerceIn(-4,setup.score.beats-1)
+                    if (yamaha && pos >= 0) {
+                        val index = setup.score.starts.indexOfLast { it <= beat }
+                        val step = setup.score.steps[index]
+                        val off = setup.score.starts[index] + 0.9*step.beats
+                        if (index != lastStep) {
+                            midi.endChord()
+                            if (pos < off && !midi.beginChord(step.notes)) {
+                                stop("Ошибка отправки на MIDI-выход")
+                                return@launch
+                            }
+                            lastStep = index
+                        }
+                        if (pos >= off) midi.endChord()
+                    }
                     delay(12)
                 }
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { stop("Проверьте доступность звука"); return@launch }
+            if (listen) {
+                stop("Образец завершён · теперь можно сыграть")
+                return@launch
+            }
+            ready = false
             sound.stop()
             track = null
             running = false
@@ -185,7 +226,7 @@ class Trainer(app: Application) : AndroidViewModel(app) {
             val edit = prefs.edit().putString("summary",summary)
             if (linked && sending) {
                 if (pending.size < 24) {
-                    pending.add(score.payload(setup,if (useMidi) "midi" else "screen"))
+                    pending.add(score.payload(setup,if (useMidi) "midi" else "screen",assignment=assignment))
                     edit.putString("pending",pending.joinToString("\n"))
                     delivery = "В очереди на отправку: ${pending.size}"
                 } else delivery = "Очередь заполнена · новая сводка только на экране"

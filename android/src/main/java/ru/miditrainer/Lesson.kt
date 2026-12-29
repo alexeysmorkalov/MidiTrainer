@@ -12,10 +12,15 @@ fun uid() = UUID.randomUUID().toString().replace("-", "")
 const val HOST = "https://midi.xxxxxxxl.ru:8443"
 val tasks = mapOf("pulse" to "Ровный пульс", "transition" to "Переход к аккорду")
 
-data class Setup(val task: String = "pulse", val bpm: Int = 60) {
-    init { require(task in tasks && bpm in 40..140) }
+data class Setup(val task: String = "pulse", val bpm: Int = 60, val exercise: Exercise? = null) {
+    init {
+        require(bpm in 40..140)
+        require(if (exercise == null) task in tasks else task == "custom")
+    }
     val period get() = 60000.0 / bpm
-    fun chord(i: Int) = task == "transition" && i >= 8
+    val score = exercise ?: Exercise(task,1,tasks.getValue(task),"right",List(12) {
+        Step(if (task == "transition" && it >= 8) listOf(60,64,67) else listOf(60))
+    })
 }
 
 fun parseLink(text: String): Pair<String, Setup> {
@@ -33,21 +38,27 @@ data class Result(val offsets: List<Int?>, val extra: Int, val wrong: Int) {
     val summary: String get() {
         val hits = offsets.filterNotNull()
         val mean = if (hits.isEmpty()) "" else " · ошибка " + hits.map { abs(it) }.average().roundToInt() + " мс"
-        return "В ритме ${hits.count { abs(it) <= 80 }}/12 · пропусков ${12-hits.size} · лишних $extra (неверных $wrong)$mean"
+        return "В ритме ${hits.count { abs(it) <= 80 }}/${offsets.size} · пропусков ${offsets.size-hits.size} · лишних $extra (неверных $wrong)$mean"
     }
-    fun payload(setup: Setup, source: String, id: String = uid()) = JSONObject()
+    fun payload(setup: Setup, source: String, id: String = uid(), assignment: String = "") = JSONObject()
         .put("id", id).put("source", source).put("task", setup.task).put("bpm", setup.bpm)
         .put("offsetsMs", JSONArray(offsets.map { it ?: JSONObject.NULL }))
-        .put("extra", extra).put("wrong", wrong).toString()
+        .put("extra", extra).put("wrong", wrong).apply {
+            if (assignment.isNotEmpty()) put("assignmentId",assignment)
+            setup.exercise?.let {
+                put("exerciseId",it.id).put("revision",it.revision).put("targets",JSONArray(it.targets))
+            }
+        }.toString()
 }
 
 fun evaluate(setup: Setup, attacks: List<Attack>): Result {
-    val offsets = MutableList<Int?>(12) { null }
+    val score = setup.score
+    val offsets = MutableList<Int?>(score.targets.size) { null }
     val period = setup.period
     val groups = mutableListOf<MutableList<Attack>>()
     for (a in attacks.sortedBy { it.ms }) {
         val beat = (a.ms / period).roundToInt()
-        if (beat !in offsets.indices) continue
+        if (beat !in 0 until score.beats) continue
         val group = groups.lastOrNull()
         val first = group?.first()
         if (first != null && a.ms-first.ms <= 90 && a.channel == first.channel &&
@@ -58,13 +69,14 @@ fun evaluate(setup: Setup, attacks: List<Attack>): Result {
     var wrong = 0
     for (group in groups) {
         val at = group.first().ms
-        val i = (at / period).roundToInt()
-        val expected = if (setup.chord(i)) listOf(60,64,67) else listOf(60)
-        if (group.map { it.note }.sorted() != expected) {
+        val beat = (at / period).roundToInt()
+        val i = score.targets.indexOf(beat)
+        val expected = score.at(beat).notes
+        if (i < 0 || group.map { it.note }.sorted() != expected) {
             wrong++
             continue
         }
-        val error = (at - i * period).roundToInt()
+        val error = (at - beat * period).roundToInt()
         if (abs(error) < abs(offsets[i] ?: Int.MAX_VALUE)) offsets[i] = error
     }
     return Result(offsets, groups.size - offsets.count { it != null }, wrong)
@@ -76,5 +88,6 @@ fun pendingOrder(response: JSONObject, tab: String, ack: String, elapsed: Long):
     if (cmd.getString("state") != "pending" || tab != cmd.getString("tab") || cmd.getString("id") == ack) return null
     val remaining = Instant.parse(cmd.getString("until")).toEpochMilli() - Instant.parse(response.getString("now")).toEpochMilli()
     if (remaining <= elapsed) return null
-    return Order(cmd.getString("id"), Setup(cmd.getString("task"), cmd.getInt("bpm")))
+    return Order(cmd.getString("id"), Setup(cmd.getString("task"), cmd.getInt("bpm"),
+        cmd.optJSONObject("exercise")?.let { Exercise.parse(it) }))
 }

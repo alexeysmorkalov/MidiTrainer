@@ -1,0 +1,9 @@
+{
+  "id": "steps", "revision": 1, "title": "Ступени и пауза", "hand": "right",
+  "steps": [
+    {"notes":[60],"beats":1}, {"notes":[62],"beats":1},
+    {"notes":[64],"beats":1}, {"notes":[],"beats":1},
+    {"notes":[67],"beats":1}, {"notes":[64],"beats":1},
+    {"notes":[60,64,67],"beats":2}
+  ]
+}

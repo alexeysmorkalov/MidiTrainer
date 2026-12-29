@@ -1,10 +1,10 @@
 name: Android
 on:
   pull_request:
-    paths: ['android/**', 'backend/**', '.github/workflows/android.yml']
+    paths: ['protocol/**', 'android/**', 'backend/**', '.github/workflows/android.yml']
   push:
     branches: [main]
-    paths: ['android/**', 'backend/**', '.github/workflows/android.yml']
+    paths: ['protocol/**', 'android/**', 'backend/**', '.github/workflows/android.yml']
   workflow_dispatch:
 
 permissions:
