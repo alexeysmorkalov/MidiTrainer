@@ -30,3 +30,8 @@ dependencies {
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20240303'
 }
+
+// Switching to the loopback integration suite must invalidate an offline unit-test run.
+tasks.withType(Test).configureEach {
+    inputs.property('localServer', System.getenv('MIDI_LOCAL_TEST') ?: '0')
+}
