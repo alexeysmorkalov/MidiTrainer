@@ -35,6 +35,7 @@ const (
 
 // Only teacherAuth's lock protects progress. No request values are recorded.
 type progress struct {
+	trace   ownerTrace
 	stage   string
 	expires time.Time
 }
@@ -112,19 +113,34 @@ func (a *teacherAuth) authorize(w http.ResponseWriter, r *http.Request) {
 	p := r.URL.Query()
 	if r.Method == "POST" {
 		if r.Header.Get("Origin") != issuer {
+			reason(r, "consent_origin")
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
 		if r.ParseForm() != nil {
+			reason(r, "invalid_form")
 			invalid(w)
 			return
 		}
 		p = r.PostForm
 	}
+	var t ticket
+	var ok bool
+	raw := strings.TrimSpace(p.Get("pair"))
+	if r.Method == "POST" {
+		t, ok = a.lookup(raw, "pair")
+		if ok {
+			t.progress.event("consent_received")
+		}
+	}
 	scope := scopeOf(p.Get("scope"))
 	if p.Get("response_type") != "code" || p.Get("client_id") != clientID || !allowedRedirect(p.Get("redirect_uri")) ||
 		p.Get("resource") != resource || scope == "" || p.Get("code_challenge_method") != "S256" ||
 		!challengeRE.MatchString(p.Get("code_challenge")) || len(p.Get("state")) > 2048 {
+		reason(r, "invalid_parameters")
+		if ok {
+			t.progress.event("invalid_parameters")
+		}
 		invalid(w)
 		return
 	}
@@ -138,13 +154,14 @@ func (a *teacherAuth) authorize(w http.ResponseWriter, r *http.Request) {
 		consent.Execute(w, fields{"Control": scope == bothScopes, "Params": params})
 		return
 	}
-	raw := strings.TrimSpace(p.Get("pair"))
-	t, ok := a.lookup(raw, "pair")
 	if !ok {
+		reason(r, "invalid_pair")
 		respond(w, 400, fields{"error": "invalid_request", "error_description": "Код неверен, уже использован или истёк. Начните подключение заново в ChatGPT с новым кодом."})
 		return
 	}
 	if p.Get("accept") != "yes" || (scope == bothScopes && t.Scope != bothScopes) {
+		reason(r, "consent_denied")
+		t.progress.event("consent_denied")
 		invalid(w)
 		return
 	}
@@ -154,7 +171,8 @@ func (a *teacherAuth) authorize(w http.ResponseWriter, r *http.Request) {
 	} else {
 		delete(a.entries, digest(raw))
 	}
-	t.progress.stage = "redirect_issued"
+	t.progress.mark("redirect_issued")
+	reason(r, "redirect_issued")
 	t.Scope = scope
 	code := a.issue(ticket{grant: t.grant, Kind: "code", Redirect: p.Get("redirect_uri"), Challenge: p.Get("code_challenge")}, min(time.Minute, t.Expiry.Sub(a.now())))
 	q := url.Values{"code": {code}, "iss": {issuer}, "state": {p.Get("state")}}
@@ -164,24 +182,40 @@ func (a *teacherAuth) authorize(w http.ResponseWriter, r *http.Request) {
 
 func (a *teacherAuth) token(w http.ResponseWriter, r *http.Request) {
 	if r.ParseForm() != nil {
+		reason(r, "invalid_form")
 		invalid(w)
 		return
 	}
 	p := r.PostForm
+	reason(r, "unmatched_code")
+	if p.Get("grant_type") == "refresh_token" {
+		reason(r, "unmatched_refresh")
+		if t, ok := a.lookup(p.Get("refresh_token"), "refresh"); ok {
+			t.progress.event("refresh_received")
+			reason(r, "refresh_rejected")
+		}
+	}
 	if t, ok := a.lookup(p.Get("code"), "code"); ok {
+		t.progress.event("token_received")
 		switch {
 		case p.Get("client_id") != clientID:
-			t.progress.stage = "token_client"
+			t.progress.mark("token_client")
+			reason(r, "token_client")
 		case p.Get("resource") != resource:
-			t.progress.stage = "token_resource"
+			t.progress.mark("token_resource")
+			reason(r, "token_resource")
 		case p.Get("grant_type") != "authorization_code":
-			t.progress.stage = "token_grant_type"
+			t.progress.mark("token_grant_type")
+			reason(r, "token_grant_type")
 		case p.Get("redirect_uri") != t.Redirect:
-			t.progress.stage = "token_redirect"
+			t.progress.mark("token_redirect")
+			reason(r, "token_redirect")
 		case !verifierRE.MatchString(p.Get("code_verifier")) || challenge(p.Get("code_verifier")) != t.Challenge:
-			t.progress.stage = "token_pkce"
+			t.progress.mark("token_pkce")
+			reason(r, "token_pkce")
 		case p.Get("scope") != "" && scopeOf(p.Get("scope")) != t.Scope:
-			t.progress.stage = "token_scope"
+			t.progress.mark("token_scope")
+			reason(r, "token_scope")
 		}
 	}
 	if p.Get("client_id") != clientID || p.Get("resource") != resource {
@@ -219,11 +253,15 @@ func (a *teacherAuth) token(w http.ResponseWriter, r *http.Request) {
 		ttl = t.Until.Sub(now)
 	}
 	if kind == "refresh" {
+		t.progress.event("refresh_issued")
+		reason(r, "refresh_issued")
 		maps.DeleteFunc(a.entries, func(_ [32]byte, other ticket) bool { return other.Kind == "access" && other.History == t.History })
 	}
 	if kind == "code" {
 		maps.DeleteFunc(a.entries, func(_ [32]byte, old ticket) bool { return old.Kind == "pair" && old.progress == t.progress })
-		t.progress.stage = "token_issued"
+		t.progress.expires = t.Until
+		t.progress.mark("token_issued")
+		reason(r, "token_issued")
 	}
 	access := a.issue(ticket{grant: t.grant, Kind: "access"}, ttl)
 	refresh := a.issue(ticket{grant: t.grant, Kind: "refresh"}, t.Until.Sub(a.now()))
@@ -239,10 +277,12 @@ func registerTeacher(mux *http.ServeMux, s *exchange) {
 			w.Header().Set("Referrer-Policy", "no-referrer")
 			origin := r.Header.Get("Origin")
 			if r.Host != teacherHost || (origin != "" && origin != issuer && origin != "https://chatgpt.com") {
+				reason(r, "host_or_origin")
 				w.WriteHeader(403)
 				return
 			}
 			if !limiter.Allow() {
+				reason(r, "rate_limit")
 				w.WriteHeader(429)
 				return
 			}
@@ -256,6 +296,7 @@ func registerTeacher(mux *http.ServeMux, s *exchange) {
 			if r.Method == "POST" {
 				data, e := io.ReadAll(r.Body)
 				if e != nil {
+					reason(r, "body_read")
 					invalid(w)
 					return
 				}
@@ -311,6 +352,14 @@ func registerTeacher(mux *http.ServeMux, s *exchange) {
 			return
 		}
 		maps.DeleteFunc(a.latest, func(_ [32]byte, p *progress) bool { return !a.now().Before(p.expires) })
+		if req.Action == "trace" {
+			events := []traceEvent{}
+			if p := a.latest[key]; p != nil {
+				events = p.snapshot()
+			}
+			respond(w, 200, fields{"events": events, "revision": revision})
+			return
+		}
 		if req.Action == "status" {
 			stage := "unknown"
 			if p := a.latest[key]; p != nil {
@@ -320,6 +369,7 @@ func registerTeacher(mux *http.ServeMux, s *exchange) {
 			return
 		}
 		if req.Action == "revoke" {
+			reason(r, "revoked")
 			delete(a.latest, key)
 			maps.DeleteFunc(a.entries, func(_ [32]byte, t ticket) bool { return t.Key == key })
 			w.WriteHeader(204)
@@ -351,6 +401,8 @@ func registerTeacher(mux *http.ServeMux, s *exchange) {
 			pairTTL, grantTTL, progressTTL = 24*time.Hour, 24*time.Hour, 24*time.Hour
 		}
 		p := &progress{stage: "pair_issued", expires: a.now().Add(progressTTL)}
+		p.event("pair_issued")
+		reason(r, "pair_issued")
 		a.latest[key] = p
 		raw = a.issue(ticket{grant: grant{req.DebugDay, p, &sessionHistory{issued: make(map[string]assignment), input: make(map[string][32]byte)}, key, tab, scope, a.now().Add(grantTTL)}, Kind: "pair", Retry: req.Retry}, pairTTL)
 		respond(w, 201, fields{"pair": raw, "expires_in": int(pairTTL.Seconds())})
@@ -361,10 +413,12 @@ func registerTeacher(mux *http.ServeMux, s *exchange) {
 		a.Lock()
 		t, valid := a.lookup(raw, "access")
 		if ok && valid {
-			t.progress.stage = "mcp_received"
+			t.progress.mark("mcp_received")
+			reason(r, "mcp_received")
 		}
 		a.Unlock()
 		if !ok || !valid {
+			reason(r, "missing_or_invalid_bearer")
 			w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+issuer+discovery+`", scope="`+bothScopes+`"`)
 			w.WriteHeader(401)
 			return

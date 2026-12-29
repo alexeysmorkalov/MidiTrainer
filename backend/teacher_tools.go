@@ -190,6 +190,7 @@ func (s *exchange) teacherResult(ctx context.Context, g grant, in lookupRun) (*m
 func teacherTransport(s *exchange) http.Handler {
 	server := mcp.NewServer(&mcp.Implementation{Name: "miditrainer-teacher", Version: "1.0.0"}, &mcp.ServerOptions{Capabilities: &mcp.ServerCapabilities{}})
 	no := false
+	server.AddReceivingMiddleware(traceRPC)
 	tool := func(name, description string, write bool) *mcp.Tool {
 		scopes := []string{readScope}
 		if write {

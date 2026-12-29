@@ -160,6 +160,12 @@ func checkTeacherOAuth(t *testing.T, pairing, day bool) {
 	list := rpc(read, "tools/list", "{}")
 	if pairing {
 		stage(owner, "mcp_received")
+		history := send("POST", "/api/teacher-access", owner, `{"action":"trace"}`, 200).Body.String()
+		for _, label := range []string{"pair_issued", "consent_received", "redirect_issued", "token_received", "token_pkce", "token_resource", "token_issued", "mcp_received", "tools/list_ok"} {
+			if !strings.Contains(history, label) {
+				t.Fatal("missing trace", label)
+			}
+		}
 		if day {
 			now = now.Add(24*time.Hour - time.Second)
 			rpc(read, "tools/list", "{}")
@@ -167,7 +173,7 @@ func checkTeacherOAuth(t *testing.T, pairing, day bool) {
 			send("POST", "/teacher/mcp", read, "{}", 401)
 			return
 		}
-		now = now.Add(15 * time.Minute)
+		now = now.Add(12 * time.Hour)
 		stage(owner, "unknown")
 		s.syncStation(key, "POST", h, assignment{})
 		pair := obj(send("POST", "/api/teacher-access", owner, `{"action":"pair","scope":"lesson.read","retry":true}`, 201))["pair"].(string)

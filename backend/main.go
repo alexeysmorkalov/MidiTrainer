@@ -57,7 +57,7 @@ func main() {
 	probe.listen()
 	srv := &http.Server{
 		Addr:              "127.0.0.1:18080",
-		Handler:           probe.wrap(routes(results)),
+		Handler:           traceHTTP(probe.wrap(routes(results))),
 		ReadTimeout:       10 * time.Second,
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,
