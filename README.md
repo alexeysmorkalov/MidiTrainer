@@ -1,6 +1,6 @@
 # MIDI Trainer
 
-[Бэклог и следующая задача](BACKLOG.md) · Приоритеты разработки и условия готовности.
+[GitHub Issues](https://github.com/alexeysmorkalov/MidiTrainer/issues) · [Как выбрать следующую задачу](BACKLOG.md)
 
 Основной клиент планшета — [MidiTrainer для Android](android/README.md). Веб-версия остаётся доступной для проверки и сравнения.
 
