@@ -12,6 +12,11 @@ import (
 )
 
 func TestTeacherOAuth(t *testing.T) {
+	t.Run("lesson", func(t *testing.T) { checkTeacherOAuth(t, false) })
+	t.Run("pairing", func(t *testing.T) { checkTeacherOAuth(t, true) })
+}
+
+func checkTeacherOAuth(t *testing.T, pairing bool) {
 	s := newExchange()
 	now := time.Now()
 	s.now = func() time.Time { return now }
@@ -58,6 +63,9 @@ func TestTeacherOAuth(t *testing.T) {
 	send("POST", "/oauth/register", "", `{"redirect_uris":["`+redirect+`"]}`, 201)
 	send("POST", "/api/teacher-access", strings.Repeat("b", 64), `{"action":"pair","scope":"lesson.read"}`, 409)
 	stage := func(key, want string) {
+		if !pairing {
+			return
+		}
 		t.Helper()
 		got := obj(send("POST", "/api/teacher-access", key, `{"action":"status"}`, 200))
 		if len(got) != 1 || got["stage"] != want {
@@ -117,7 +125,12 @@ func TestTeacherOAuth(t *testing.T) {
 	}
 	read := authorize(readScope)["access_token"].(string)
 	list := rpc(read, "tools/list", "{}")
-	stage(owner, "mcp_received")
+	if pairing {
+		stage(owner, "mcp_received")
+		now = now.Add(15 * time.Minute)
+		stage(owner, "unknown")
+		return
+	}
 
 	for _, name := range []string{"get_lesson_status", "start_exercise", "stop_exercise", "get_result", "play_example", "set_exercise"} {
 		if !strings.Contains(list, name) {
