@@ -21,15 +21,16 @@ import (
 )
 
 const (
-	teacherHost  = "midi.xxxxxxxl.ru:8443"
-	issuer       = "https://" + teacherHost
-	resource     = issuer + "/teacher/mcp"
-	discovery    = "/.well-known/oauth-protected-resource/teacher/mcp"
-	redirect     = "https://chatgpt.com/connector_platform_oauth_redirect"
-	clientID     = "miditrainer-chatgpt"
-	readScope    = "lesson.read"
-	controlScope = "lesson.control"
-	bothScopes   = readScope + " " + controlScope
+	teacherHost    = "midi.xxxxxxxl.ru:8443"
+	issuer         = "https://" + teacherHost
+	resource       = issuer + "/teacher/mcp"
+	discovery      = "/.well-known/oauth-protected-resource/teacher/mcp"
+	redirect       = "https://chatgpt.com/connector_platform_oauth_redirect"
+	pluginRedirect = "https://chatgpt.com/connector/oauth/ZGLgkkUgQ4fv"
+	clientID       = "miditrainer-chatgpt"
+	readScope      = "lesson.read"
+	controlScope   = "lesson.control"
+	bothScopes     = readScope + " " + controlScope
 )
 
 type grant struct {
@@ -40,8 +41,8 @@ type grant struct {
 }
 type ticket struct {
 	grant
-	Kind, Challenge string
-	Expiry          time.Time
+	Kind, Challenge, Redirect string
+	Expiry                    time.Time
 }
 type teacherAuth struct {
 	sync.Mutex
@@ -94,6 +95,8 @@ var consent = template.Must(template.New("consent").Parse(`<!doctype html><html 
 var challengeRE = regexp.MustCompile("^[A-Za-z0-9_-]{43}$")
 var verifierRE = regexp.MustCompile("^[A-Za-z0-9._~-]{43,128}$")
 
+func allowedRedirect(uri string) bool { return uri == redirect || uri == pluginRedirect }
+
 func (a *teacherAuth) authorize(w http.ResponseWriter, r *http.Request) {
 	p := r.URL.Query()
 	if r.Method == "POST" {
@@ -104,7 +107,7 @@ func (a *teacherAuth) authorize(w http.ResponseWriter, r *http.Request) {
 		p = r.PostForm
 	}
 	scope := scopeOf(p.Get("scope"))
-	if p.Get("response_type") != "code" || p.Get("client_id") != clientID || p.Get("redirect_uri") != redirect ||
+	if p.Get("response_type") != "code" || p.Get("client_id") != clientID || !allowedRedirect(p.Get("redirect_uri")) ||
 		p.Get("resource") != resource || scope == "" || p.Get("code_challenge_method") != "S256" ||
 		!challengeRE.MatchString(p.Get("code_challenge")) || len(p.Get("state")) > 2048 {
 		invalid(w)
@@ -128,9 +131,9 @@ func (a *teacherAuth) authorize(w http.ResponseWriter, r *http.Request) {
 	}
 	delete(a.entries, digest(raw))
 	t.Scope = scope
-	code := a.issue(ticket{grant: t.grant, Kind: "code", Challenge: p.Get("code_challenge")}, time.Minute)
+	code := a.issue(ticket{grant: t.grant, Kind: "code", Redirect: p.Get("redirect_uri"), Challenge: p.Get("code_challenge")}, time.Minute)
 	q := url.Values{"code": {code}, "iss": {issuer}, "state": {p.Get("state")}}
-	w.Header().Set("Location", redirect+"?"+q.Encode())
+	w.Header().Set("Location", p.Get("redirect_uri")+"?"+q.Encode())
 	w.WriteHeader(303)
 }
 
@@ -148,7 +151,7 @@ func (a *teacherAuth) token(w http.ResponseWriter, r *http.Request) {
 	kind := "code"
 	switch p.Get("grant_type") {
 	case "authorization_code":
-		if p.Get("redirect_uri") != redirect || !verifierRE.MatchString(p.Get("code_verifier")) {
+		if !allowedRedirect(p.Get("redirect_uri")) || !verifierRE.MatchString(p.Get("code_verifier")) {
 			invalid(w)
 			return
 		}
@@ -160,7 +163,7 @@ func (a *teacherAuth) token(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t, ok := a.lookup(raw, kind)
-	if !ok || (kind == "code" && challenge(p.Get("code_verifier")) != t.Challenge) ||
+	if !ok || (kind == "code" && (p.Get("redirect_uri") != t.Redirect || challenge(p.Get("code_verifier")) != t.Challenge)) ||
 		(p.Get("scope") != "" && scopeOf(p.Get("scope")) != t.Scope) {
 		respond(w, 400, fields{"error": "invalid_grant"})
 		return

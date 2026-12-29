@@ -60,13 +60,17 @@ func TestTeacherOAuth(t *testing.T) {
 	authorize := func(scope string) fields {
 		pair := obj(send("POST", "/api/teacher-access", owner, `{"action":"pair","scope":"`+scope+`"}`, 201))["pair"].(string)
 		v := randomID()
-		p := url.Values{"client_id": {clientID}, "resource": {resource}, "scope": {scope}, "response_type": {"code"}, "state": {"one"}, "redirect_uri": {redirect}, "code_challenge_method": {"S256"}, "code_challenge": {challenge(v)}}
+		callback, other := redirect, pluginRedirect
+		if scope == bothScopes {
+			callback, other = other, callback
+		}
+		p := url.Values{"client_id": {clientID}, "resource": {resource}, "scope": {scope}, "response_type": {"code"}, "state": {"one"}, "redirect_uri": {callback}, "code_challenge_method": {"S256"}, "code_challenge": {challenge(v)}}
 		send("GET", "/oauth/authorize?"+p.Encode(), "", "", 200)
 		p.Set("accept", "yes")
 		p.Set("pair", pair)
-		p.Set("redirect_uri", redirect+"/bad")
+		p.Set("redirect_uri", callback+"/bad")
 		send("POST", "/oauth/authorize", "", p.Encode(), 400)
-		p.Set("redirect_uri", redirect)
+		p.Set("redirect_uri", callback)
 		if scope == readScope {
 			p.Set("scope", bothScopes)
 			send("POST", "/oauth/authorize", "", p.Encode(), 400)
@@ -75,12 +79,15 @@ func TestTeacherOAuth(t *testing.T) {
 		w := send("POST", "/oauth/authorize", "", p.Encode(), 303)
 		send("POST", "/oauth/authorize", "", p.Encode(), 400)
 		location, err := url.Parse(w.Header().Get("Location"))
-		if err != nil || location.Query().Get("iss") != issuer || location.Query().Get("state") != "one" {
+		if err != nil || !strings.HasPrefix(location.String(), callback+"?") || location.Query().Get("iss") != issuer || location.Query().Get("state") != "one" {
 			t.Fatal("callback")
 		}
-		f := url.Values{"client_id": {clientID}, "redirect_uri": {redirect}, "resource": {resource}, "grant_type": {"authorization_code"}, "code": {location.Query().Get("code")}, "code_verifier": {randomID()}}
+		f := url.Values{"client_id": {clientID}, "redirect_uri": {callback}, "resource": {resource}, "grant_type": {"authorization_code"}, "code": {location.Query().Get("code")}, "code_verifier": {randomID()}}
 		send("POST", "/oauth/token", "", f.Encode(), 400)
 		f.Set("code_verifier", v)
+		f.Set("redirect_uri", other)
+		send("POST", "/oauth/token", "", f.Encode(), 400)
+		f.Set("redirect_uri", callback)
 		f.Set("resource", issuer+"/mcp")
 		send("POST", "/oauth/token", "", f.Encode(), 400)
 		f.Set("resource", resource)
