@@ -34,7 +34,7 @@ fun parseLink(text: String): Pair<String, Setup> {
 }
 
 data class Attack(val ms: Double, val note: Int, val channel: Int = 1)
-data class Result(val offsets: List<Int?>, val extra: Int, val wrong: Int) {
+data class Result(val offsets: List<Int?>, val extra: Int, val wrong: Int, val mistake: Correction? = null) {
     val summary: String get() {
         val hits = offsets.filterNotNull()
         val mean = if (hits.isEmpty()) "" else " · ошибка " + hits.map { abs(it) }.average().roundToInt() + " мс"
@@ -67,19 +67,22 @@ fun evaluate(setup: Setup, attacks: List<Attack>): Result {
         } else groups.add(mutableListOf(a))
     }
     var wrong = 0
+    var mistake: Correction? = null
     for (group in groups) {
         val at = group.first().ms
         val beat = (at / period).roundToInt()
         val i = score.targets.indexOf(beat)
         val expected = score.at(beat).notes
         if (i < 0 || group.map { it.note }.sorted() != expected) {
+            if (mistake == null) mistake = wrongAttack(score,beat,group.map { it.note }.sorted())
             wrong++
             continue
         }
+        if (offsets[i] != null && mistake == null) mistake = Correction(beat,"Лишний повтор. Сыграйте один раз.")
         val error = (at - beat * period).roundToInt()
         if (abs(error) < abs(offsets[i] ?: Int.MAX_VALUE)) offsets[i] = error
     }
-    return Result(offsets, groups.size - offsets.count { it != null }, wrong)
+    return Result(offsets, groups.size - offsets.count { it != null }, wrong, mistake)
 }
 
 data class Order(val id: String, val setup: Setup)

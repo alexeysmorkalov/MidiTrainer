@@ -61,7 +61,7 @@ class MainActivity : ComponentActivity() {
 private fun LessonScreen(t: Trainer) {
     var sheet by remember { mutableStateOf("") }
     if (sheet.isNotEmpty()) Settings(t, sheet == "midi") { sheet = "" }
-    val config = t.setup
+    val config = t.current
     Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -87,17 +87,21 @@ private fun LessonScreen(t: Trainer) {
                         " рука" + (if (t.demo) " · образец" else ""), color = muted, fontSize = 13.sp)
                 }
                 if (!t.running) {
-                    var menu by remember { mutableStateOf(false) }
-                    Box {
-                        TextButton(onClick = { menu = true }) { Text("Сменить") }
-                        DropdownMenu(menu,{ menu = false }) {
-                            val options = tasks.keys.map { Setup(it,config.bpm) } +
-                                listOfNotNull(t.sample,t.received).distinct().map { Setup("custom",config.bpm,it) }
-                            options.forEach { option ->
-                                DropdownMenuItem(text = { Text(option.score.title) },onClick = {
-                                    if (option != config) t.configure(option)
-                                    menu = false
-                                })
+                    if (t.drill != null) {
+                        TextButton(onClick = { t.focus(null) }) { Text("Целиком") }
+                    } else {
+                        var menu by remember { mutableStateOf(false) }
+                        Box {
+                            TextButton(onClick = { menu = true }) { Text("Сменить") }
+                            DropdownMenu(menu,{ menu = false }) {
+                                val options = tasks.keys.map { Setup(it,config.bpm) } +
+                                    listOfNotNull(t.sample,t.bass,t.received).distinct().map { Setup("custom",config.bpm,it) }
+                                options.forEach { option ->
+                                    DropdownMenuItem(text = { Text(option.score.title) },onClick = {
+                                        if (option != config) t.configure(option)
+                                        menu = false
+                                    })
+                                }
                             }
                         }
                     }
@@ -107,21 +111,40 @@ private fun LessonScreen(t: Trainer) {
             }
             Staff(config.score, if (t.running) t.beat else null, t.result)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { t.configure(config.copy(bpm = config.bpm-1)) },
+                TextButton(onClick = { t.tempo(config.bpm-1) },
                     enabled = !t.running && config.bpm > 40) { Text("−",fontSize = 22.sp) }
                 Text("${config.bpm} BPM",fontWeight = FontWeight.Bold)
-                TextButton(onClick = { t.configure(config.copy(bpm = config.bpm+1)) },
+                TextButton(onClick = { t.tempo(config.bpm+1) },
                     enabled = !t.running && config.bpm < 140) { Text("+",fontSize = 22.sp) }
                 Button(onClick = { if (t.running) t.stop() else t.start() },modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(6.dp)) { Text(if (t.running) "Стоп" else "Начать") }
+                    contentPadding = PaddingValues(6.dp)) { Text(if (t.running) "Стоп" else if (t.result != null) "Повторить" else "Начать") }
             }
             Text(when {
                 t.summary.isNotEmpty() -> t.summary
-                config.exercise != null -> "После четырёх щелчков играйте по нотам. На паузе пропустите удар."
+                t.drill != null -> "Один такт после четырёх щелчков · без отправки сводки"
+                config.exercise != null -> "После четырёх щелчков играйте по нотам. Выдерживайте паузы."
                 config.task == "pulse" -> "После четырёх щелчков сыграйте 12 раз до (C4)."
                 else -> "8 раз C4, затем 4 аккорда C (до, ми, соль)."
             }, color = muted)
-            if (t.result != null) Text("Отклонения в мс · − раньше, + позже, × пропуск",fontSize = 13.sp)
+            t.result?.let { result ->
+                val tip = result.correction(config.score)
+                val part = t.drill
+                Text(tip?.label(part?.bar ?: 0) ?: "Все удары в пределах ±80 мс, без лишних нот.",
+                    color = if (tip == null) mint else Color(0xFFFFC77A),fontWeight = FontWeight.Bold)
+                if (part == null && t.comparison.isNotEmpty()) Text(t.comparison,color = mint)
+                Text("мс · − раньше, + позже, × пропуск",fontSize = 13.sp,color = muted)
+                if (part == null && config.score.beats > 4) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text("Разобрать",color = muted)
+                        config.score.targets.map { it/4 }.distinct().forEach { bar ->
+                            if (tip != null && tip.beat/4 == bar) {
+                                Button(onClick = { t.focus(bar) }) { Text("Такт ${bar+1}") }
+                            } else TextButton(onClick = { t.focus(bar) }) { Text("Такт ${bar+1}") }
+                        }
+                    }
+                }
+            }
         }
         if (!t.useMidi) {
             Keyboard(t)
@@ -143,7 +166,7 @@ private fun LessonScreen(t: Trainer) {
 
 @Composable
 private fun Keyboard(t: Trainer) {
-    val score = t.setup.score
+    val score = t.current.score
     val notes = listOf(0,2,4,5,7,9,11,12).map { score.base + it }
     val active = if (t.running && t.beat < 0) emptyList() else score.at(if (t.running) t.beat else 0).notes
     val names = listOf("До","Ре","Ми","Фа","Соль","Ля","Си","До")

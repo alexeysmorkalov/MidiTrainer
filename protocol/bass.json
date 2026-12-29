@@ -1,0 +1,10 @@
+{
+  "id": "bass-pulse", "revision": 1, "title": "Бас · до и соль", "hand": "left",
+  "steps": [
+    {"notes":[48],"beats":2}, {"notes":[55],"beats":2},
+    {"notes":[48],"beats":1}, {"notes":[],"beats":1}, {"notes":[55],"beats":2},
+    {"notes":[48],"beats":1}, {"notes":[55],"beats":1},
+    {"notes":[48],"beats":1}, {"notes":[55],"beats":1},
+    {"notes":[48],"beats":4}
+  ]
+}

@@ -29,6 +29,15 @@ class Trainer(app: Application) : AndroidViewModel(app) {
     var received by mutableStateOf(prefs.getString("received",null)?.let { Exercise.parse(JSONObject(it)) })
     var setup by mutableStateOf(Setup(prefs.getString("task","pulse")!!, prefs.getInt("bpm",60),
         prefs.getString("exercise",null)?.let { Exercise.parse(JSONObject(it)) }))
+    val bass = Exercise.parse(JSONObject(app.assets.open("bass.json").bufferedReader().use { it.readText() }))
+    var drill by mutableStateOf<Drill?>(null)
+        private set
+    val current get() = drill?.setup ?: setup
+    private var fullResult: Result? = null
+    private var fullSummary = ""
+    private var lastMark: PracticeMark? = null
+    var comparison by mutableStateOf("")
+        private set
     var demo by mutableStateOf(false)
     private var ready = false
     private var external = false
@@ -49,11 +58,44 @@ class Trainer(app: Application) : AndroidViewModel(app) {
             received = next.exercise
             prefs.edit().putString("received",next.exercise.json().toString()).apply()
         }
+        drill = null
+        fullResult = null
+        fullSummary = ""
+        comparison = ""
         setup = next
         result = null
         summary = ""
         prefs.edit().remove("summary").putString("assignment",ack)
             .putString("exercise",next.exercise?.json()?.toString()).putString("task", next.task).putInt("bpm", next.bpm).apply()
+    }
+
+    fun focus(bar: Int?) {
+        if (running) return
+        if (bar == null) {
+            if (drill == null) return
+            drill = null
+            result = fullResult
+            summary = fullSummary
+        } else {
+            if (drill == null) {
+                fullResult = result
+                fullSummary = summary
+            }
+            drill = setup.drill(bar)
+            result = null
+            summary = ""
+        }
+    }
+
+    fun tempo(bpm: Int) {
+        if (running || bpm !in 40..140) return
+        val part = drill
+        if (part == null) configure(setup.copy(bpm = bpm))
+        else {
+            drill = part.copy(setup = part.setup.copy(bpm = bpm))
+            result = null
+            summary = ""
+        }
     }
 
     fun link(raw: String): Boolean {
@@ -153,7 +195,7 @@ class Trainer(app: Application) : AndroidViewModel(app) {
     private fun record(a: Attack) {
         if (!running || !ready || demo || attacks.size >= 1000) return
         val at = (track?.position() ?: return) + a.ms - System.nanoTime()/1e6
-        if (at >= -0.5*setup.period && at < (setup.score.beats-0.5)*setup.period) attacks.add(a.copy(ms=at))
+        if (at >= -0.5*current.period && at < (current.score.beats-0.5)*current.period) attacks.add(a.copy(ms=at))
     }
 
     fun stop(reason: String = "Попытка остановлена") {
@@ -180,6 +222,7 @@ class Trainer(app: Application) : AndroidViewModel(app) {
         if (pending.isEmpty()) delivery = ""
         beat = -4
         running = true
+        val setup = current
         val sound = ClickTrack(setup)
         track = sound
         playJob = viewModelScope.launch {
@@ -223,6 +266,10 @@ class Trainer(app: Application) : AndroidViewModel(app) {
             val score = evaluate(setup,attacks)
             result = score
             summary = "${setup.bpm} BPM · " + score.summary
+            if (drill != null) return@launch
+            val mark = PracticeMark(setup,useMidi,score.inTime())
+            comparison = mark.compare(lastMark)
+            lastMark = mark
             val edit = prefs.edit().putString("summary",summary)
             if (linked && sending) {
                 if (pending.size < 24) {
