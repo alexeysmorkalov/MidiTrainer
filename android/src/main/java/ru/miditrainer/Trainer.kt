@@ -15,6 +15,14 @@ class Trainer(app: Application) : AndroidViewModel(app) {
     private val tab = uid()
     private var window = uid()
     private var done = ""
+    var voice by mutableStateOf(VoiceLink())
+        private set
+
+    fun voiceAccess(enable: Boolean) {
+        window = uid()
+        voice = if (enable && remote && online && drill == null) VoiceLink(uid()) else VoiceLink()
+    }
+
     var remote by mutableStateOf(prefs.getBoolean("remote",false))
         private set
     private fun activeWindow() = if (remote && drill == null) window else ""
@@ -22,6 +30,7 @@ class Trainer(app: Application) : AndroidViewModel(app) {
     fun allowControl(enabled: Boolean) {
         window = uid()
         remote = enabled
+        if (!enabled) voiceAccess(false)
         prefs.edit().putBoolean("remote",enabled).apply()
     }
 
@@ -126,6 +135,7 @@ class Trainer(app: Application) : AndroidViewModel(app) {
 
     fun link(raw: String): Boolean {
         val (key,next) = runCatching { parseLink(raw) }.getOrNull() ?: return false
+        voiceAccess(false)
         token = key
         prefs.edit().putString("token", key).apply()
         configure(next)
@@ -162,15 +172,21 @@ class Trainer(app: Application) : AndroidViewModel(app) {
                 if (key.isNotEmpty()) {
                     try {
                         val sent = SystemClock.elapsedRealtime()
+                        val sentVoice = voice
+                        val sentWindow = activeWindow()
                         val body = heartbeat(tab,ack,setup,running,useMidi,
-                            activeWindow(),done,sending && pending.size < 24,demo)
+                            sentWindow,done,sending && pending.size < 24,demo,
+                            sentVoice.request,sentVoice.connected)
                         val (code,json) = withContext(Dispatchers.IO) { transport.post("lesson-control",key,body) }
                         if (key == token) {
                             online = code == 200
                             connection = when (code) {
                                 409 -> "Канал занят · закройте веб-урок и подождите 10 с"
                                 200 -> {
-                                    val order = pendingOrder(JSONObject(json),tab,ack,SystemClock.elapsedRealtime()-sent)
+                                    val response = JSONObject(json)
+                                    val current = sentVoice.request == voice.request && sentWindow == activeWindow()
+                                    voice = voice.update(sentVoice.request,response)
+                                    val order = if (current) pendingOrder(response,tab,ack,SystemClock.elapsedRealtime()-sent) else null
                                     when {
                                         order == null -> if (remote && drill == null) "На связи · управление включено" else "Планшет на связи"
                                         order.action.isNotEmpty() -> control(order)

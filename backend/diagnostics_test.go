@@ -14,7 +14,7 @@ func TestMCP(t *testing.T) {
 	now := time.Now()
 	d := &diagnostics{tests: make(map[string]diagnostic), now: func() time.Time { return now }}
 	mux := http.NewServeMux()
-	registerDiagnostics(mux, d)
+	registerDiagnostics(mux, d, newExchange())
 	const base = "https://midi.xxxxxxxl.ru:8443"
 	send := func(method, path, body string, status int) *httptest.ResponseRecorder {
 		t.Helper()
@@ -42,7 +42,11 @@ func TestMCP(t *testing.T) {
 		t.Fatal(err)
 	}
 	tools := list.Result.Tools
-	if len(tools) != 2 || tools[0].Name != "get_test_result" || tools[1].Name != "set_test_tempo" {
+	names := map[string]bool{}
+	for _, tool := range tools {
+		names[tool.Name] = true
+	}
+	if len(names) != 9 || !names["get_test_result"] || !names["set_test_tempo"] {
 		t.Fatalf("tools %v", tools)
 	}
 	call := func(name, args string, success bool) diagnostic {

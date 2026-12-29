@@ -68,7 +68,7 @@ private fun LessonScreen(t: Trainer) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("MidiTrainer", fontSize = 21.sp, fontWeight = FontWeight.Bold)
-                Text(t.connection, color = if (t.online) mint else muted, fontSize = 13.sp)
+                Text(if (t.online && t.voice.connected && t.drill == null) "ChatGPT на связи" else t.connection, color = if (t.online) mint else muted, fontSize = 13.sp)
             }
             TextButton(onClick = { sheet = "midi" }, enabled = !t.running) { Text(if (t.useMidi) "● MIDI" else "USB MIDI") }
             TextButton(onClick = { sheet = "link" }, enabled = !t.running) { Text("Урок") }
@@ -220,6 +220,31 @@ private fun Settings(t: Trainer, usb: Boolean, dismiss: () -> Unit) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = t.remote,onCheckedChange = { t.allowControl(it) })
                         Text("Разрешить преподавателю запуск и остановку")
+                    }
+                    if (t.remote) {
+                        Text("MidiTrainer Test", fontWeight = FontWeight.Bold)
+                        when {
+                            t.voice.request.isEmpty() -> {
+                                Text("Покажите код только своему ChatGPT. Он даёт доступ к заданиям и управлению на всю сессию.")
+                                Button(onClick = { t.voiceAccess(true) }, enabled = t.online && t.drill == null) {
+                                    Text("Показать код")
+                                }
+                            }
+                            else -> {
+                                when {
+                                    !t.online || t.drill != null -> Text("Связь приостановлена")
+                                    t.voice.connected -> Text("ChatGPT подключён на всю сессию", color = mint)
+                                    t.voice.pin.isEmpty() -> Text("Получаем код…")
+                                    else -> {
+                                        Text(t.voice.pin, fontSize = 36.sp, fontWeight = FontWeight.Bold, letterSpacing = 6.sp)
+                                        Text("Скажите ChatGPT четыре цифры по одной. Код нужен только при подключении.")
+                                    }
+                                }
+                                OutlinedButton(onClick = { t.voiceAccess(false) }) {
+                                    Text(if (t.voice.connected) "Отключить ChatGPT" else "Отменить подключение")
+                                }
+                            }
+                        }
                     }
                     Text("Пока урок открыт, преподаватель может начать отсчёт или включить образец на планшете. В разборе такта управление приостановлено.")
                     Row(verticalAlignment = Alignment.CenterVertically) {

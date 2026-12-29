@@ -26,10 +26,28 @@ class Transport(private val host: String = HOST) {
 }
 
 fun heartbeat(tab: String, ack: String, setup: Setup, running: Boolean, midi: Boolean,
-              window: String = "", done: String = "", sharing: Boolean = false, demo: Boolean = false) =
+              window: String = "", done: String = "", sharing: Boolean = false, demo: Boolean = false,
+              voice: String = "", joined: Boolean = false) =
     JSONObject().put("protocol",1).put("exercise",setup.exercise?.json()).put("tab", tab).put("ack", ack).put("task", setup.task).put("bpm", setup.bpm)
         .apply {
+            if (voice.isNotEmpty()) put("voice",voice).put("joined",joined)
             if (window.isNotEmpty()) put("window",window).put("sharing",sharing).put("demo",demo)
             if (done.isNotEmpty()) put("done",done)
         }
         .put("running", running).put("source", if (midi) "midi" else "screen").toString()
+
+data class VoiceLink(val request: String = "", val pin: String = "", val connected: Boolean = false) {
+    fun update(sent: String, reply: JSONObject): VoiceLink {
+        if (request.isEmpty() || sent != request) return this
+        val link = reply.optJSONObject("voice") ?: return VoiceLink()
+        return when (link.optString("state")) {
+            "connected" -> VoiceLink(request, connected = true)
+            "waiting" -> {
+                val digits = link.optString("pin")
+                if (!connected && digits.matches(Regex("[0-9]{4}"))) VoiceLink(request, digits)
+                else VoiceLink()
+            }
+            else -> VoiceLink()
+        }
+    }
+}

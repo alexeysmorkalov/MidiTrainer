@@ -68,6 +68,7 @@ type progress struct {
 	expires time.Time
 }
 type grant struct {
+	Voice      bool
 	Audience   string
 	DebugDay   bool
 	progress   *progress

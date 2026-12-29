@@ -83,7 +83,7 @@ type writeTest struct {
 	BPM int    `json:"bpm"`
 }
 
-func (d *diagnostics) transport() http.Handler {
+func (d *diagnostics) transport(s *exchange) http.Handler {
 	server := mcp.NewServer(&mcp.Implementation{Name: "miditrainer-diagnostics", Version: "1.0.0"}, &mcp.ServerOptions{Capabilities: &mcp.ServerCapabilities{}})
 	no := false
 	mcp.AddTool(server, &mcp.Tool{
@@ -111,13 +111,14 @@ func (d *diagnostics) transport() http.Handler {
 		result, err := d.access(in.ID, in.BPM)
 		return nil, result, err
 	})
+	s.addVoiceTools(server)
 	// Caddy connects over loopback with the original public Host. Check it
 	// explicitly before replacing the SDK's loopback-only host check.
 	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server },
 		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, DisableLocalhostProtection: true, MaxRequestBodyBytes: 32 << 10})
 }
 
-func registerDiagnostics(mux *http.ServeMux, d *diagnostics) {
+func registerDiagnostics(mux *http.ServeMux, d *diagnostics, s *exchange) {
 	limiter := rate.NewLimiter(12, 40)
 	protect := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -144,7 +145,7 @@ func registerDiagnostics(mux *http.ServeMux, d *diagnostics) {
 			next.ServeHTTP(w, r)
 		})
 	}
-	mux.Handle("/mcp", protect(d.transport()))
+	mux.Handle("/mcp", protect(d.transport(s)))
 	mux.Handle("GET /mcp-test", protect(http.HandlerFunc(d.page)))
 }
 

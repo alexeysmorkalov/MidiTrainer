@@ -32,6 +32,8 @@ func (s settings) valid() bool {
 }
 
 type heartbeat struct {
+	Voice    string `json:"voice,omitempty"`
+	Joined   bool   `json:"joined,omitempty"`
 	Window   string `json:"window,omitempty"`
 	Done     string `json:"done,omitempty"`
 	Sharing  bool   `json:"sharing,omitempty"`
@@ -68,10 +70,13 @@ type command struct {
 	State string    `json:"state"`
 }
 type station struct {
-	Device  heartbeat `json:"device"`
-	Seen    time.Time `json:"seen"`
-	Command *command  `json:"command,omitempty"`
-	recent  []string
+	voice        *voiceLink
+	pendingVoice *voiceLink
+	voiceWindow  string
+	Device       heartbeat `json:"device"`
+	Seen         time.Time `json:"seen"`
+	Command      *command  `json:"command,omitempty"`
+	recent       []string
 }
 
 func (s *exchange) control(w http.ResponseWriter, r *http.Request) {
@@ -94,7 +99,7 @@ func (s *exchange) control(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case "POST":
 			key = sha256.Sum256([]byte(token))
-			if dec.Decode(&update) != nil || !update.settings.valid() || (update.Protocol != 0 && update.Protocol != 1) || (update.Task == "custom" && update.Protocol != 1) || !idPattern.MatchString(update.Tab) ||
+			if dec.Decode(&update) != nil || (update.Voice != "" && (update.Protocol != 1 || !idPattern.MatchString(update.Voice))) || !update.settings.valid() || (update.Protocol != 0 && update.Protocol != 1) || (update.Task == "custom" && update.Protocol != 1) || !idPattern.MatchString(update.Tab) ||
 				(update.Window != "" && (update.Protocol != 1 || !idPattern.MatchString(update.Window))) ||
 				(update.Done != "" && !idPattern.MatchString(update.Done)) ||
 				(update.Ack != "" && !idPattern.MatchString(update.Ack)) ||
@@ -127,8 +132,15 @@ func (s *exchange) control(w http.ResponseWriter, r *http.Request) {
 const onlineWindow = 10 * time.Second
 
 func (s *exchange) syncStation(key [32]byte, method string, h heartbeat, a assignment) ([]byte, int) {
+	return s.syncWithVoice(key, method, h, a, nil)
+}
+func (s *exchange) syncWithVoice(key [32]byte, method string, h heartbeat, a assignment, g *grant) ([]byte, int) {
 	s.Lock()
 	defer s.Unlock()
+	if g != nil && g.Voice && !s.activeVoice(*g) {
+		return nil, 409
+	}
+	var reply *voiceReply
 	now := s.now().UTC()
 	s.purge(now)
 	st := s.stations[key]
@@ -154,14 +166,21 @@ func (s *exchange) syncStation(key [32]byte, method string, h heartbeat, a assig
 			}
 			*st = station{}
 		}
+		reply = s.updateVoice(st, h.Voice, h.Joined)
+		h.Voice = ""
+		h.Joined = false
 		st.Device = h
 		st.Seen = now
 		if cmd := st.Command; cmd != nil && cmd.State == "pending" {
 			same := reflect.DeepEqual(h.settings, cmd.settings)
 			switch {
+			case st.pendingVoice != nil && st.pendingVoice != st.voice:
+				cmd.State = "cancelled"
 			case cmd.Action == "":
 				if h.Ack == cmd.ID && same {
 					cmd.State = "applied"
+				} else if st.pendingVoice != nil && st.voiceWindow != h.Window {
+					cmd.State = "cancelled"
 				}
 			case h.Done == cmd.ID && same && h.Running == (cmd.Action != "stop") && h.Demo == (cmd.Action == "demo"):
 				cmd.State = "applied"
@@ -197,14 +216,21 @@ func (s *exchange) syncStation(key [32]byte, method string, h heartbeat, a assig
 			if a.Action != "" {
 				ttl = 10 * time.Second
 			}
+			st.pendingVoice = nil
+			if g != nil && g.Voice {
+				st.pendingVoice = st.voice
+				st.voiceWindow = st.Device.Window
+				ttl = 10 * time.Second
+			}
 			st.Command = &command{a, now.Add(ttl), "pending"}
 		}
 	}
 	if method == "POST" {
 		body, _ := json.Marshal(struct {
-			Command *command  `json:"command"`
-			Now     time.Time `json:"now"`
-		}{st.Command, now})
+			Command *command    `json:"command"`
+			Now     time.Time   `json:"now"`
+			Voice   *voiceReply `json:"voice,omitempty"`
+		}{st.Command, now, reply})
 		return body, 200
 	}
 	body, _ := json.Marshal(struct {
