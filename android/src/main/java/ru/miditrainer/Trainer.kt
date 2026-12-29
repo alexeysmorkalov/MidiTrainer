@@ -36,6 +36,11 @@ class Trainer(app: Application) : AndroidViewModel(app) {
 
     private fun control(order: Order): String {
         if (!order.allowed(activeWindow(),running)) return "Команда устарела"
+        if (order.action == "tempo") {
+            if (playMode != "bass" || order.setup.score != setup.score) return "Бас остановлен"
+            queueTempo(order.setup.bpm,order.id)
+            return "Темп со следующего такта"
+        }
         if (order.action == "stop") {
             stop("Остановлено преподавателем")
             done = order.id
@@ -130,7 +135,57 @@ class Trainer(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private var bassQueue: BassQueue? = null
+    var pendingBpm by mutableIntStateOf(0)
+        private set
+    private fun queueTempo(bpm: Int, id: String = "") {
+        val queue = bassQueue ?: return
+        if (pendingBpm != 0 || (id.isNotEmpty() && done == id)) return
+        pendingBpm = bpm
+        val next = setup.copy(bpm=bpm)
+        viewModelScope.launch {
+            val audio = withContext(Dispatchers.Default) { BassAudio(next,id) }
+            if (queue === bassQueue) queue.pending = audio
+        }
+    }
+
+    private suspend fun playBass(initial: Setup, command: String) {
+        val queue = BassQueue(withContext(Dispatchers.Default) { BassAudio(initial,command) })
+        bassQueue = queue
+        val stream = BassTrack()
+        try {
+            queue.fill(0,stream::write)
+            stream.play()
+            var previous: BassAudio? = null
+            var lastHead = 0L
+            var lastProgress = SystemClock.elapsedRealtime()
+            while (currentCoroutineContext().isActive) {
+                val head = stream.head()
+                if (head != lastHead) {
+                    lastProgress = SystemClock.elapsedRealtime()
+                    lastHead = head
+                }
+                check(SystemClock.elapsedRealtime()-lastProgress < 3000)
+                val bar = queue.audible(head)
+                if (previous !== bar.audio && head > 0) {
+                    previous = bar.audio
+                    setup = bar.audio.setup
+                    pendingBpm = 0
+                    if (bar.audio.command.isNotEmpty()) done = bar.audio.command
+                    prefs.edit().putInt("bpm",setup.bpm).apply()
+                }
+                beat = bar.cursor(head)
+                queue.fill(head,stream::write)
+                delay(10)
+            }
+        } finally { stream.release() }
+    }
+
     fun tempo(bpm: Int) {
+        if (playMode == "bass" && bpm in 40..140) {
+            queueTempo(bpm)
+            return
+        }
         if (running || bpm !in 40..140) return
         val part = drill
         if (part == null) configure(setup.copy(bpm = bpm))
@@ -255,6 +310,8 @@ class Trainer(app: Application) : AndroidViewModel(app) {
     fun stop(reason: String = "Попытка остановлена") {
         window = uid()
         playJob?.cancel()
+        bassQueue = null
+        pendingBpm = 0
         if (external) midi.endChord()
         ready = false
         external = false
@@ -269,6 +326,7 @@ class Trainer(app: Application) : AndroidViewModel(app) {
 
     fun start(listen: Boolean = false, yamaha: Boolean = false, command: String = "", repeats: Int = 1, mode: String = "") {
         if (mode.isNotEmpty() && (!listen || yamaha)) return
+        if (mode=="bass" && (current.score.hand!="left" || drill!=null)) return
         if (repeats !in 1..MAX_PLAYS || (repeats > 1 && (!listen || yamaha))) return
         if (running || (useMidi && !midi.ready)) return
         if (yamaha && (!listen || !midi.canSend)) return
@@ -292,6 +350,10 @@ class Trainer(app: Application) : AndroidViewModel(app) {
         track = sound
         playJob = viewModelScope.launch {
             try {
+                if (mode=="bass") {
+                    playBass(setup,command)
+                    return@launch
+                }
                 val samples = withContext(Dispatchers.Default) { renderAudio(setup, listen && !yamaha, repeats, timeline.echo) }
                 sound.play(samples)
                 ready = true

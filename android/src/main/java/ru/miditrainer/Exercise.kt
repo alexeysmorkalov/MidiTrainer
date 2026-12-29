@@ -58,3 +58,11 @@ data class Exercise(val id: String, val revision: Int, val title: String, val ha
 }
 
 fun noteName(n: Int) = listOf("До","До♯","Ре","Ре♯","Ми","Фа","Фа♯","Соль","Соль♯","Ля","Ля♯","Си")[n%12]
+
+// Short offline checks for the same grid accepted from the teacher.
+val rhythmChecks = listOf("eighth" to "Восьмые", "triplet" to "Триоли", "shuffle" to "Shuffle 2:1")
+    .map { (rhythm,label) ->
+        val count = if (rhythm=="triplet") 3 else 2
+        Exercise("grid-$rhythm",1,"Бас · $label","left",
+            List(8*count) { Step(listOf(if (it < 4*count) 48 else 55)) },rhythm)
+    }

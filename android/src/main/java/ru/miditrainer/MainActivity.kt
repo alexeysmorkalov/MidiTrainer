@@ -86,7 +86,7 @@ private fun LessonScreen(t: Trainer) {
                 Column(Modifier.weight(1f)) {
                     Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                     Text((if (score.hand == "right") "Правая" else "Левая") +
-                        " рука" + (if (score.division > 1) " · ${score.rhythmLabel}" else "") + (if (t.playMode == "echo") " · пара ${t.demoPass}/${t.demoPlays}" else if (t.demo) " · образец ${t.demoPass}/${t.demoPlays}" else ""), color = muted, fontSize = 13.sp)
+                        " рука" + (if (score.division > 1) " · ${score.rhythmLabel}" else "") + (if (t.playMode == "echo") " · пара ${t.demoPass}/${t.demoPlays}" else if (t.playMode == "bass") " · аккомпанемент" else if (t.demo) " · образец ${t.demoPass}/${t.demoPlays}" else ""), color = muted, fontSize = 13.sp)
                 }
                 if (!t.running) {
                     if (t.drill != null) {
@@ -97,7 +97,7 @@ private fun LessonScreen(t: Trainer) {
                             TextButton(onClick = { menu = true }) { Text("Сменить") }
                             DropdownMenu(menu,{ menu = false }) {
                                 val options = tasks.keys.map { Setup(it,config.bpm) } +
-                                    listOfNotNull(t.sample,t.bass,t.received).distinct().map { Setup("custom",config.bpm,it) }
+                                    (listOfNotNull(t.sample,t.bass,t.received) + rhythmChecks).distinct().map { Setup("custom",config.bpm,it) }
                                 options.forEach { option ->
                                     DropdownMenuItem(text = { Text(option.score.title) },onClick = {
                                         if (option != config) t.configure(option)
@@ -112,6 +112,12 @@ private fun LessonScreen(t: Trainer) {
                     Box {
                         TextButton(onClick = { choosePlays = true }) { Text("Повторить") }
                         DropdownMenu(choosePlays,{ choosePlays = false }) {
+                            if (score.hand=="left" && t.drill==null) {
+                                DropdownMenuItem(text = { Text("Бас до остановки") },onClick = {
+                                    choosePlays = false
+                                    t.start(listen = true, mode = "bass")
+                                })
+                            }
                             DropdownMenuItem(text = { Text("Послушай — повтори × 3") },onClick = {
                                 choosePlays = false
                                 t.start(listen = true, repeats = 3, mode = "echo")
@@ -130,14 +136,15 @@ private fun LessonScreen(t: Trainer) {
             Staff(config.score, if (t.running) t.beat else null, t.result)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { t.tempo(config.bpm-1) },
-                    enabled = !t.running && config.bpm > 40) { Text("−",fontSize = 22.sp) }
+                    enabled = (!t.running || t.playMode=="bass" && t.pendingBpm==0) && config.bpm > 40) { Text("−",fontSize = 22.sp) }
                 Text("${config.bpm} BPM",fontWeight = FontWeight.Bold)
                 TextButton(onClick = { t.tempo(config.bpm+1) },
-                    enabled = !t.running && config.bpm < 140) { Text("+",fontSize = 22.sp) }
+                    enabled = (!t.running || t.playMode=="bass" && t.pendingBpm==0) && config.bpm < 140) { Text("+",fontSize = 22.sp) }
                 Button(onClick = { if (t.running) t.stop() else t.start() },modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(6.dp)) { Text(if (t.running) "Стоп" else if (t.result != null) "Повторить" else "Начать") }
             }
             Text(when {
+                t.playMode == "bass" -> if (t.pendingBpm != 0) "С нового такта · ${t.pendingBpm} BPM" else "Играйте правой рукой под бас · до остановки"
                 t.playMode == "echo" -> if (t.answering) "Играйте под метроном · без оценки" else "Запомните рисунок. Затем ваша очередь."
                 t.summary.isNotEmpty() -> t.summary
                 t.drill != null -> "Один такт после четырёх щелчков · без отправки сводки"

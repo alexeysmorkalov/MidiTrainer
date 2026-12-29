@@ -35,7 +35,7 @@ func (s *exchange) bound(g grant) (tabletStatus, error) {
 }
 
 type teacherInput struct {
-	Mode     string    `json:"mode,omitempty" jsonschema:"Only play_example. echo alternates example and metronome-only response. repeats counts pairs (default 3). Omit mode for plain demo."`
+	Mode     string    `json:"mode,omitempty" jsonschema:"Only play_example. echo alternates example and metronome-only response. repeats counts pairs (default 3). bass loops a left-hand exercise until stop_exercise, without repeats. Omit mode for plain demo."`
 	Repeats  *int      `json:"repeats,omitempty" jsonschema:"Only play_example: total plays 1-8 with one count-in. Omit for one play."`
 	Request  string    `json:"request_id" jsonschema:"Unique label for this instruction. Reuse only on retry, e.g. run-12."`
 	BPM      int       `json:"bpm,omitempty" jsonschema:"40 to 140. Omit to keep tempo."`
@@ -78,10 +78,13 @@ func (s *exchange) dispatch(ctx context.Context, action string, in teacherInput)
 	}
 	a := assignment{settings: st.Device.settings, Tab: g.Tab, Action: action, Mode: in.Mode}
 	if in.Mode != "" {
-		if action != "demo" || in.Mode != "echo" || !st.Device.LessonModes {
+		if action != "demo" || (in.Mode != "echo" && in.Mode != "bass") || !st.Device.LessonModes {
 			return nil, errors.New("Проверьте режим показа и обновите планшет до 0.8.")
 		}
-		if in.Repeats == nil {
+		if in.Mode == "bass" && in.Repeats != nil {
+			return nil, errors.New("Бас звучит до остановки. Уберите repeats.")
+		}
+		if in.Mode == "echo" && in.Repeats == nil {
 			a.Repeats = 3
 		}
 	}
@@ -95,6 +98,11 @@ func (s *exchange) dispatch(ctx context.Context, action string, in teacherInput)
 			}
 			a.Repeats = *in.Repeats
 		}
+	}
+	if action == "" && st.Device.Mode == "bass" && st.Device.Running && in.BPM != 0 && in.Task == "" && in.Exercise == nil {
+		action = "tempo"
+		a.Action = action
+		a.Mode = "bass"
 	}
 	if action != "" {
 		a.Window = st.Device.Window
@@ -113,6 +121,9 @@ func (s *exchange) dispatch(ctx context.Context, action string, in teacherInput)
 	if a.needsModes() && !st.Device.LessonModes {
 		return nil, errors.New("Для этого ритма нужен MidiTrainer 0.8.")
 	}
+	if a.Mode == "bass" && (a.Exercise == nil || a.Exercise.Hand != "left") {
+		return nil, errors.New("Выберите партию левой руки.")
+	}
 	if !a.settings.valid() {
 		return nil, errors.New("Недопустимый темп или упражнение.")
 	}
@@ -129,7 +140,7 @@ func (s *exchange) dispatch(ctx context.Context, action string, in teacherInput)
 		}
 		a = previous
 	} else {
-		if len(history.issued) >= 512 || st.Device.Window == "" || !a.validAction() || st.Device.Running != (action == "stop") || (action == "start" && !st.Device.Sharing) {
+		if len(history.issued) >= 512 || st.Device.Window == "" || !a.validAction() || st.Device.Running != (action == "stop" || action == "tempo") || (action == "start" && !st.Device.Sharing) {
 			history.Unlock()
 			return nil, errors.New("Проверьте разрешение управления, состояние воспроизведения и отправку сводок.")
 		}
@@ -277,7 +288,7 @@ func (s *exchange) lessonStatus(g grant) (*mcp.CallToolResult, any, error) {
 	out["lesson_modes"] = d.LessonModes
 	out["mode"] = d.Mode
 	out["max_demo_plays"] = max(1, d.MaxDemoPlays)
-	if d.Demo {
+	if d.Demo && d.Mode != "bass" {
 		out["demo_plays"] = max(1, d.DemoPlays)
 	}
 	if st.Command != nil {

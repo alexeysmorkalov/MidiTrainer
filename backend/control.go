@@ -66,7 +66,13 @@ func (a assignment) needsModes() bool {
 }
 
 func (a assignment) validAction() bool {
-	if a.Mode != "" && (a.Action != "demo" || a.Mode != "echo") {
+	if a.Action == "tempo" {
+		return a.Mode == "bass" && a.Repeats == 0 && idPattern.MatchString(a.Window) && a.Exercise != nil && a.Exercise.Hand == "left"
+	}
+	if a.Mode == "bass" && (a.Repeats != 0 || a.Exercise == nil || a.Exercise.Hand != "left") {
+		return false
+	}
+	if a.Mode != "" && (a.Action != "demo" || (a.Mode != "echo" && a.Mode != "bass")) {
 		return false
 	}
 	if a.Repeats != 0 && (a.Action != "demo" || a.Repeats < 1 || a.Repeats > maxDemoPlays) {
@@ -204,7 +210,7 @@ func (s *exchange) syncWithVoice(key [32]byte, method string, h heartbeat, a ass
 				} else if st.pendingVoice != nil && st.voiceWindow != h.Window {
 					cmd.State = "cancelled"
 				}
-			case h.Done == cmd.ID && cmd.Mode == h.Mode && (cmd.Repeats <= 1 || h.DemoPlays == cmd.Repeats) && same && h.Running == (cmd.Action != "stop") && h.Demo == (cmd.Action == "demo"):
+			case h.Done == cmd.ID && cmd.Mode == h.Mode && (cmd.Repeats <= 1 || h.DemoPlays == cmd.Repeats) && (same || (cmd.Action == "stop" && reflect.DeepEqual(h.Exercise, cmd.Exercise) && h.Task == cmd.Task)) && h.Running == (cmd.Action != "stop") && h.Demo == (cmd.Action == "demo" || cmd.Action == "tempo"):
 				cmd.State = "applied"
 			case h.Window != cmd.Window:
 				cmd.State = "cancelled"
@@ -222,10 +228,12 @@ func (s *exchange) syncWithVoice(key [32]byte, method string, h heartbeat, a ass
 		}
 		if st.Command == nil || !reflect.DeepEqual(st.Command.assignment, a) {
 			if a.Action != "" && (st.Device.Window != a.Window || st.Device.Protocol != 1 ||
-				st.Device.Running != (a.Action == "stop") || (a.Action == "stop" && !reflect.DeepEqual(st.Device.settings, a.settings))) {
+				st.Device.Running != (a.Action == "stop" || a.Action == "tempo") ||
+				(a.Action == "tempo" && (st.Device.Mode != "bass" || !reflect.DeepEqual(st.Device.Exercise, a.Exercise))) ||
+				(a.Action == "stop" && !reflect.DeepEqual(st.Device.Exercise, a.Exercise))) {
 				return nil, 409
 			}
-			if st.Command != nil && st.Command.State == "pending" {
+			if st.Command != nil && st.Command.State == "pending" && !(a.Action == "stop" && st.Command.Action == "tempo") {
 				return nil, 409
 			}
 			for _, id := range st.recent {
@@ -249,6 +257,9 @@ func (s *exchange) syncWithVoice(key [32]byte, method string, h heartbeat, a ass
 				st.pendingVoice = st.voice
 				st.voiceWindow = st.Device.Window
 				ttl = 10 * time.Second
+			}
+			if a.Action == "tempo" {
+				ttl = 15 * time.Second
 			}
 			st.Command = &command{a, now.Add(ttl), "pending"}
 		}
