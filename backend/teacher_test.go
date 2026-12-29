@@ -1,0 +1,176 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestTeacherOAuth(t *testing.T) {
+	s := newExchange()
+	now := time.Now()
+	s.now = func() time.Time { return now }
+	handler := routes(s)
+	owner := strings.Repeat("a", 64)
+	key := teacherChannel(owner)
+	h := heartbeat{Protocol: 1, Tab: randomCommandID(), Window: randomCommandID(), Source: "screen", Sharing: true, settings: settings{Task: "pulse", BPM: 65}}
+	s.syncStation(key, "POST", h, assignment{})
+	send := func(method, path, bearer, body string, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(method, issuer+path, strings.NewReader(body))
+		if bearer != "" {
+			r.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Accept", "application/json, text/event-stream")
+		if path == "/oauth/authorize" || path == "/oauth/token" {
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			r.Header.Set("Origin", issuer)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%s got %d want %d %s", path, w.Code, want, w.Body.String())
+		}
+		return w
+	}
+	obj := func(w *httptest.ResponseRecorder) fields {
+		t.Helper()
+		var m fields
+		if err := json.Unmarshal(w.Body.Bytes(), &m); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	if !strings.Contains(send("POST", "/teacher/mcp", "", "{}", 401).Header().Get("WWW-Authenticate"), discovery) {
+		t.Fatal("missing discovery")
+	}
+	if obj(send("GET", discovery, "", "", 200))["resource"] != resource {
+		t.Fatal("wrong resource")
+	}
+	send("POST", "/teacher/mcp", owner, "{}", 401)
+	send("POST", "/oauth/register", "", `{"redirect_uris":["https://invalid.example/"]}`, 400)
+	send("POST", "/oauth/register", "", `{"redirect_uris":["`+redirect+`"]}`, 201)
+	send("POST", "/api/teacher-access", strings.Repeat("b", 64), `{"action":"pair","scope":"lesson.read"}`, 409)
+	authorize := func(scope string) fields {
+		pair := obj(send("POST", "/api/teacher-access", owner, `{"action":"pair","scope":"`+scope+`"}`, 201))["pair"].(string)
+		v := randomID()
+		p := url.Values{"client_id": {clientID}, "resource": {resource}, "scope": {scope}, "response_type": {"code"}, "state": {"one"}, "redirect_uri": {redirect}, "code_challenge_method": {"S256"}, "code_challenge": {challenge(v)}}
+		send("GET", "/oauth/authorize?"+p.Encode(), "", "", 200)
+		p.Set("accept", "yes")
+		p.Set("pair", pair)
+		p.Set("redirect_uri", redirect+"/bad")
+		send("POST", "/oauth/authorize", "", p.Encode(), 400)
+		p.Set("redirect_uri", redirect)
+		if scope == readScope {
+			p.Set("scope", bothScopes)
+			send("POST", "/oauth/authorize", "", p.Encode(), 400)
+			p.Set("scope", scope)
+		}
+		w := send("POST", "/oauth/authorize", "", p.Encode(), 303)
+		send("POST", "/oauth/authorize", "", p.Encode(), 400)
+		location, err := url.Parse(w.Header().Get("Location"))
+		if err != nil || location.Query().Get("iss") != issuer || location.Query().Get("state") != "one" {
+			t.Fatal("callback")
+		}
+		f := url.Values{"client_id": {clientID}, "redirect_uri": {redirect}, "resource": {resource}, "grant_type": {"authorization_code"}, "code": {location.Query().Get("code")}, "code_verifier": {randomID()}}
+		send("POST", "/oauth/token", "", f.Encode(), 400)
+		f.Set("code_verifier", v)
+		f.Set("resource", issuer+"/mcp")
+		send("POST", "/oauth/token", "", f.Encode(), 400)
+		f.Set("resource", resource)
+		resp := obj(send("POST", "/oauth/token", "", f.Encode(), 200))
+		send("POST", "/oauth/token", "", f.Encode(), 400)
+		return resp
+	}
+	rpc := func(token, method, params string) string {
+		return send("POST", "/teacher/mcp", token, fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":%q,"params":%s}`, method, params), 200).Body.String()
+	}
+	read := authorize(readScope)["access_token"].(string)
+	list := rpc(read, "tools/list", "{}")
+	for _, name := range []string{"get_lesson_status", "start_exercise", "stop_exercise", "get_result", "play_example", "set_exercise"} {
+		if !strings.Contains(list, name) {
+			t.Fatalf("missing %s", name)
+		}
+	}
+	const call = "tools/call"
+	const status = `{"name":"get_lesson_status","arguments":{}}`
+	const start = `{"name":"start_exercise","arguments":{"request_id":"r1"}}`
+	if out := rpc(read, call, status); !strings.Contains(out, `"online":true`) || strings.Contains(out, h.Window) {
+		t.Fatal(out)
+	}
+	if out := rpc(read, call, start); !strings.Contains(out, `"isError":true`) {
+		t.Fatal(out)
+	}
+	cred := authorize(bothScopes)
+	token := cred["access_token"].(string)
+	done := make(chan string, 1)
+	go func() {
+		for i := 0; i < 100; i++ {
+			data, _ := s.syncStation(key, "POST", h, assignment{})
+			var reply tabletStatus
+			json.Unmarshal(data, &reply)
+			if reply.Command != nil {
+				h.Running = true
+				h.Window = randomCommandID()
+				h.Done = reply.Command.ID
+				s.syncStation(key, "POST", h, assignment{})
+				done <- h.Done
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		done <- ""
+	}()
+	out := rpc(token, call, start)
+	id := <-done
+	if id == "" || !strings.Contains(out, `"state":"applied"`) || !strings.Contains(out, id) {
+		t.Fatal(out)
+	}
+	if !strings.Contains(rpc(token, call, start), id) {
+		t.Fatal("retry")
+	}
+	l := lesson{ID: id, AssignmentID: id, Task: "pulse", BPM: 65, Offsets: make([]*int, 12)}
+	s.saveLesson(key, l)
+	result := `{"name":"get_result","arguments":{"attempt_id":"` + id + `"}}`
+	if !strings.Contains(rpc(token, call, result), "received") {
+		t.Fatal("result")
+	}
+	if !strings.Contains(rpc(read, call, result), `"isError":true`) {
+		t.Fatal("different grant")
+	}
+	now = now.Add(16 * time.Minute)
+	send("POST", "/teacher/mcp", token, "{}", 401)
+	f := url.Values{"client_id": {clientID}, "grant_type": {"refresh_token"}, "resource": {resource}, "refresh_token": {cred["refresh_token"].(string)}}
+	token = obj(send("POST", "/oauth/token", "", f.Encode(), 200))["access_token"].(string)
+	send("POST", "/oauth/token", "", f.Encode(), 400)
+	h.Tab = randomCommandID()
+	s.syncStation(key, "POST", h, assignment{})
+	if !strings.Contains(rpc(token, call, status), `"isError":true`) {
+		t.Fatal("different tablet")
+	}
+	send("POST", "/api/teacher-access", owner, `{"action":"revoke"}`, 204)
+	send("POST", "/teacher/mcp", token, "{}", 401)
+}
+
+func TestTeacherRejectsOtherOrigins(t *testing.T) {
+	handler := routes(newExchange())
+	for _, origin := range []string{"https://unrelated.example", ""} {
+		r := httptest.NewRequest(http.MethodGet, issuer+discovery, nil)
+		if origin != "" {
+			r.Header.Set("Origin", origin)
+		} else {
+			r.Host = "unrelated.example"
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != 403 {
+			t.Fatalf("unexpected %d", w.Code)
+		}
+	}
+}

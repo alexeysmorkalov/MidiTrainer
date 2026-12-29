@@ -1,0 +1,296 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"html/template"
+	"io"
+	"maps"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/time/rate"
+)
+
+const (
+	teacherHost  = "midi.xxxxxxxl.ru:8443"
+	issuer       = "https://" + teacherHost
+	resource     = issuer + "/teacher/mcp"
+	discovery    = "/.well-known/oauth-protected-resource/teacher/mcp"
+	redirect     = "https://chatgpt.com/connector_platform_oauth_redirect"
+	clientID     = "miditrainer-chatgpt"
+	readScope    = "lesson.read"
+	controlScope = "lesson.control"
+	bothScopes   = readScope + " " + controlScope
+)
+
+type grant struct {
+	History    *sessionHistory
+	Key        [32]byte
+	Tab, Scope string
+	Until      time.Time
+}
+type ticket struct {
+	grant
+	Kind, Challenge string
+	Expiry          time.Time
+}
+type teacherAuth struct {
+	sync.Mutex
+	entries map[[32]byte]ticket
+	now     func() time.Time
+}
+type identity struct{}
+type fields = map[string]any
+
+func randomID() string {
+	var b [32]byte
+	rand.Read(b[:])
+	return base64.RawURLEncoding.EncodeToString(b[:])
+}
+func digest(v string) [32]byte  { return sha256.Sum256([]byte(v)) }
+func challenge(v string) string { d := digest(v); return base64.RawURLEncoding.EncodeToString(d[:]) }
+func (a *teacherAuth) issue(t ticket, ttl time.Duration) string {
+	raw := randomID()
+	t.Expiry = a.now().Add(ttl)
+	a.entries[digest(raw)] = t
+	return raw
+}
+func (a *teacherAuth) lookup(raw, kind string) (ticket, bool) {
+	t, ok := a.entries[digest(raw)]
+	return t, ok && t.Kind == kind && a.now().Before(t.Expiry) && a.now().Before(t.Until)
+}
+func respond(w http.ResponseWriter, code int, data fields) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(data)
+}
+func invalid(w http.ResponseWriter) { respond(w, 400, fields{"error": "invalid_request"}) }
+func scopeOf(raw string) string {
+	if raw == readScope {
+		return readScope
+	}
+	if raw == bothScopes || raw == controlScope+" "+readScope {
+		return bothScopes
+	}
+	return ""
+}
+
+var consent = template.Must(template.New("consent").Parse(`<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MidiTrainer · доступ</title>
+<h1>Подключить ChatGPT к уроку?</h1>
+<p>ChatGPT сможет читать состояние урока и получать результаты дистанционных попыток.{{if .Control}} Также сможет назначать задания, включать образец, запускать и останавливать упражнение.{{end}}</p>
+<p>Доступ на 12 часов с момента выдачи кода или до перезапуска сервера. Для отмены закройте страницу.</p>
+<form method="post" action="/oauth/authorize">{{range $k,$v := .Params}}<input type="hidden" name="{{$k}}" value="{{$v}}">{{end}}
+<label>Одноразовый код владельца урока <input name="pair" type="password" required autocomplete="off"></label>
+<p>Вводите код только на этой странице. Не отправляйте его в чат.</p><button name="accept" value="yes">Разрешить доступ</button></form></html>`))
+var challengeRE = regexp.MustCompile("^[A-Za-z0-9_-]{43}$")
+var verifierRE = regexp.MustCompile("^[A-Za-z0-9._~-]{43,128}$")
+
+func (a *teacherAuth) authorize(w http.ResponseWriter, r *http.Request) {
+	p := r.URL.Query()
+	if r.Method == "POST" {
+		if r.Header.Get("Origin") != issuer || r.ParseForm() != nil {
+			invalid(w)
+			return
+		}
+		p = r.PostForm
+	}
+	scope := scopeOf(p.Get("scope"))
+	if p.Get("response_type") != "code" || p.Get("client_id") != clientID || p.Get("redirect_uri") != redirect ||
+		p.Get("resource") != resource || scope == "" || p.Get("code_challenge_method") != "S256" ||
+		!challengeRE.MatchString(p.Get("code_challenge")) || len(p.Get("state")) > 2048 {
+		invalid(w)
+		return
+	}
+	if r.Method == "GET" {
+		params := map[string]string{}
+		for _, k := range []string{"client_id", "redirect_uri", "code_challenge_method", "code_challenge", "resource", "response_type", "scope", "state"} {
+			params[k] = p.Get(k)
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'")
+		consent.Execute(w, fields{"Control": scope == bothScopes, "Params": params})
+		return
+	}
+	raw := strings.TrimSpace(p.Get("pair"))
+	t, ok := a.lookup(raw, "pair")
+	if !ok || p.Get("accept") != "yes" || (scope == bothScopes && t.Scope != bothScopes) {
+		invalid(w)
+		return
+	}
+	delete(a.entries, digest(raw))
+	t.Scope = scope
+	code := a.issue(ticket{grant: t.grant, Kind: "code", Challenge: p.Get("code_challenge")}, time.Minute)
+	q := url.Values{"code": {code}, "iss": {issuer}, "state": {p.Get("state")}}
+	w.Header().Set("Location", redirect+"?"+q.Encode())
+	w.WriteHeader(303)
+}
+
+func (a *teacherAuth) token(w http.ResponseWriter, r *http.Request) {
+	if r.ParseForm() != nil {
+		invalid(w)
+		return
+	}
+	p := r.PostForm
+	if p.Get("client_id") != clientID || p.Get("resource") != resource {
+		invalid(w)
+		return
+	}
+	raw := p.Get("code")
+	kind := "code"
+	switch p.Get("grant_type") {
+	case "authorization_code":
+		if p.Get("redirect_uri") != redirect || !verifierRE.MatchString(p.Get("code_verifier")) {
+			invalid(w)
+			return
+		}
+	case "refresh_token":
+		raw = p.Get("refresh_token")
+		kind = "refresh"
+	default:
+		invalid(w)
+		return
+	}
+	t, ok := a.lookup(raw, kind)
+	if !ok || (kind == "code" && challenge(p.Get("code_verifier")) != t.Challenge) ||
+		(p.Get("scope") != "" && scopeOf(p.Get("scope")) != t.Scope) {
+		respond(w, 400, fields{"error": "invalid_grant"})
+		return
+	}
+	delete(a.entries, digest(raw))
+	ttl := min(15*time.Minute, t.Until.Sub(a.now()))
+	if kind == "refresh" {
+		maps.DeleteFunc(a.entries, func(_ [32]byte, other ticket) bool { return other.Kind == "access" && other.History == t.History })
+	}
+	access := a.issue(ticket{grant: t.grant, Kind: "access"}, ttl)
+	refresh := a.issue(ticket{grant: t.grant, Kind: "refresh"}, t.Until.Sub(a.now()))
+	respond(w, 200, fields{"access_token": access, "token_type": "Bearer", "expires_in": int(ttl.Seconds()), "refresh_token": refresh, "scope": t.Scope})
+}
+
+func registerTeacher(mux *http.ServeMux, s *exchange) {
+	a := &teacherAuth{entries: make(map[[32]byte]ticket), now: s.now}
+	limiter := rate.NewLimiter(15, 50)
+	guard := func(pattern string, fn http.HandlerFunc) {
+		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Referrer-Policy", "no-referrer")
+			origin := r.Header.Get("Origin")
+			if r.Host != teacherHost || (origin != "" && origin != issuer && origin != "https://chatgpt.com") {
+				w.WriteHeader(403)
+				return
+			}
+			if !limiter.Allow() {
+				w.WriteHeader(429)
+				return
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, 32<<10)
+			fn(w, r)
+		})
+	}
+	locked := func(fn http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			// Do not wait for a slow client body while holding the grant lock.
+			if r.Method == "POST" {
+				data, e := io.ReadAll(r.Body)
+				if e != nil {
+					invalid(w)
+					return
+				}
+				r.Body = io.NopCloser(bytes.NewReader(data))
+			}
+			a.Lock()
+			defer a.Unlock()
+			maps.DeleteFunc(a.entries, func(_ [32]byte, t ticket) bool { return !a.now().Before(t.Expiry) || !a.now().Before(t.Until) })
+			fn(w, r)
+		}
+	}
+	scopes := []string{readScope, controlScope}
+	for _, path := range []string{discovery, "/.well-known/oauth-protected-resource"} {
+		guard("GET "+path, func(w http.ResponseWriter, r *http.Request) {
+			respond(w, 200, fields{"resource": resource, "authorization_servers": []string{issuer}, "scopes_supported": scopes, "bearer_methods_supported": []string{"header"}})
+		})
+	}
+	guard("GET /.well-known/oauth-authorization-server", func(w http.ResponseWriter, r *http.Request) {
+		respond(w, 200, fields{"issuer": issuer, "authorization_endpoint": issuer + "/oauth/authorize", "token_endpoint": issuer + "/oauth/token",
+			"registration_endpoint": issuer + "/oauth/register", "authorization_response_iss_parameter_supported": true,
+			"response_types_supported": []string{"code"}, "grant_types_supported": []string{"authorization_code", "refresh_token"},
+			"token_endpoint_auth_methods_supported": []string{"none"}, "code_challenge_methods_supported": []string{"S256"}, "scopes_supported": scopes})
+	})
+	// One public ChatGPT client. No arbitrary redirect URLs or remote metadata fetches.
+	guard("POST /oauth/register", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Redirects []string `json:"redirect_uris"`
+			Auth      string   `json:"token_endpoint_auth_method"`
+		}
+		if json.NewDecoder(r.Body).Decode(&in) != nil || len(in.Redirects) != 1 || in.Redirects[0] != redirect || (in.Auth != "" && in.Auth != "none") {
+			invalid(w)
+			return
+		}
+		respond(w, 201, fields{"client_id": clientID, "redirect_uris": in.Redirects, "token_endpoint_auth_method": "none", "grant_types": []string{"authorization_code", "refresh_token"}, "response_types": []string{"code"}})
+	})
+	guard("GET /oauth/authorize", locked(a.authorize))
+	guard("POST /oauth/authorize", locked(a.authorize))
+	guard("POST /oauth/token", locked(a.token))
+	guard("POST /api/teacher-access", locked(func(w http.ResponseWriter, r *http.Request) {
+		raw, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !ok || !tokenPattern.MatchString(raw) {
+			w.WriteHeader(401)
+			return
+		}
+		key := teacherChannel(raw)
+		var req struct{ Action, Scope string }
+		if json.NewDecoder(r.Body).Decode(&req) != nil {
+			invalid(w)
+			return
+		}
+		if req.Action == "revoke" {
+			maps.DeleteFunc(a.entries, func(_ [32]byte, t ticket) bool { return t.Key == key })
+			w.WriteHeader(204)
+			return
+		}
+		scope := scopeOf(req.Scope)
+		if req.Action != "pair" || scope == "" {
+			invalid(w)
+			return
+		}
+		s.Lock()
+		st := s.stations[key]
+		var tab string
+		if st != nil && s.now().Sub(st.Seen) < onlineWindow && st.Device.Protocol == 1 {
+			tab = st.Device.Tab
+		}
+		s.Unlock()
+		if tab == "" {
+			w.WriteHeader(409)
+			return
+		}
+		maps.DeleteFunc(a.entries, func(_ [32]byte, t ticket) bool { return t.Key == key && t.Kind == "pair" })
+		if len(a.entries) >= 512 {
+			w.WriteHeader(429)
+			return
+		}
+		raw = a.issue(ticket{grant: grant{&sessionHistory{issued: make(map[string]assignment), input: make(map[string][32]byte)}, key, tab, scope, a.now().Add(12 * time.Hour)}, Kind: "pair"}, 10*time.Minute)
+		respond(w, 201, fields{"pair": raw, "expires_in": 600})
+	}))
+	transport := teacherTransport(s)
+	guard("/teacher/mcp", func(w http.ResponseWriter, r *http.Request) {
+		raw, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		a.Lock()
+		t, valid := a.lookup(raw, "access")
+		a.Unlock()
+		if !ok || !valid {
+			w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+issuer+discovery+`", scope="`+bothScopes+`"`)
+			w.WriteHeader(401)
+			return
+		}
+		transport.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), identity{}, t.grant)))
+	})
+}
