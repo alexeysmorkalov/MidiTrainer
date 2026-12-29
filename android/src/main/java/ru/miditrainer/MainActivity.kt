@@ -80,12 +80,13 @@ private fun LessonScreen(t: Trainer) {
                 val title = when {
                     !t.running -> score.title
                     t.beat < 0 -> "Отсчёт · ${-t.beat}"
+                    t.playMode == "echo" -> if (t.answering) "Теперь вы" else "Слушайте"
                     else -> score.at(t.beat).notes.joinToString(" + ",transform = ::noteName).ifEmpty { "Пауза" }
                 }
                 Column(Modifier.weight(1f)) {
                     Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                     Text((if (score.hand == "right") "Правая" else "Левая") +
-                        " рука" + (if (t.demo) " · образец ${t.demoPass}/${t.demoPlays}" else ""), color = muted, fontSize = 13.sp)
+                        " рука" + (if (t.playMode == "echo") " · пара ${t.demoPass}/${t.demoPlays}" else if (t.demo) " · образец ${t.demoPass}/${t.demoPlays}" else ""), color = muted, fontSize = 13.sp)
                 }
                 if (!t.running) {
                     if (t.drill != null) {
@@ -111,6 +112,10 @@ private fun LessonScreen(t: Trainer) {
                     Box {
                         TextButton(onClick = { choosePlays = true }) { Text("Повторить") }
                         DropdownMenu(choosePlays,{ choosePlays = false }) {
+                            DropdownMenuItem(text = { Text("Послушай — повтори × 3") },onClick = {
+                                choosePlays = false
+                                t.start(listen = true, repeats = 3, mode = "echo")
+                            })
                             for (count in 2..MAX_PLAYS) {
                                 DropdownMenuItem(text = { Text("Слушать × $count") },onClick = {
                                     choosePlays = false
@@ -133,6 +138,7 @@ private fun LessonScreen(t: Trainer) {
                     contentPadding = PaddingValues(6.dp)) { Text(if (t.running) "Стоп" else if (t.result != null) "Повторить" else "Начать") }
             }
             Text(when {
+                t.playMode == "echo" -> if (t.answering) "Играйте под метроном · без оценки" else "Запомните рисунок. Затем ваша очередь."
                 t.summary.isNotEmpty() -> t.summary
                 t.drill != null -> "Один такт после четырёх щелчков · без отправки сводки"
                 config.exercise != null -> "После четырёх щелчков играйте по нотам. Выдерживайте паузы."

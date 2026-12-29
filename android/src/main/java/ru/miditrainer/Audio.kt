@@ -6,17 +6,19 @@ import kotlin.math.*
 const val RATE = 24000
 const val MAX_PLAYS = 8
 
-class Playback(val setup: Setup, val plays: Int) {
+class Playback(val setup: Setup, val plays: Int, val echo: Boolean = false) {
     init { require(plays in 1..MAX_PLAYS) }
-    val beats = setup.score.beats * plays
+    val passes = plays * if (echo) 2 else 1
+    val beats = setup.score.beats * passes
+    fun answering(index: Int) = echo && index >= 0 && (index/setup.score.beats)%2 == 1
     val durationMs = (beats + 4) * setup.period
     fun localBeat(index: Int) = if (index < 0) index else index % setup.score.beats
-    fun pass(index: Int) = 1 + index.coerceAtLeast(0) / setup.score.beats
+    fun pass(index: Int) = 1 + index.coerceAtLeast(0) / setup.score.beats / (if (echo) 2 else 1)
 }
 
-fun renderAudio(setup: Setup, demo: Boolean, plays: Int = 1): ShortArray {
-    require(demo || plays == 1)
-    val timeline = Playback(setup, plays)
+fun renderAudio(setup: Setup, demo: Boolean, plays: Int = 1, echo: Boolean = false): ShortArray {
+    require(demo || (plays == 1 && !echo))
+    val timeline = Playback(setup, plays, echo)
     val frames = setup.period * RATE / 1000
     val samples = ShortArray(ceil((timeline.beats+4) * frames).toInt() + RATE/3)
     repeat(timeline.beats+4) { i ->
@@ -30,7 +32,7 @@ fun renderAudio(setup: Setup, demo: Boolean, plays: Int = 1): ShortArray {
     if (demo) setup.score.steps.forEachIndexed { i, step ->
         // Round each absolute onset separately, even at fractional frames per beat.
         val starts = IntArray(plays) { pass ->
-            (frames * (4 + pass * setup.score.beats + setup.score.starts[i])).roundToInt()
+            (frames * (4 + pass * (if (echo) 2 else 1) * setup.score.beats + setup.score.starts[i])).roundToInt()
         }
         val length = (frames * step.beats * 0.9).toInt()
         for (note in step.notes) {

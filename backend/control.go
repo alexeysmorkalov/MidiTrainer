@@ -34,6 +34,8 @@ func (s settings) valid() bool {
 const maxDemoPlays = 8
 
 type heartbeat struct {
+	LessonModes  bool   `json:"lessonModes,omitempty"`
+	Mode         string `json:"mode,omitempty"`
 	MaxDemoPlays int    `json:"maxDemoPlays,omitempty"`
 	DemoPlays    int    `json:"demoPlays,omitempty"`
 	Voice        string `json:"voice,omitempty"`
@@ -50,6 +52,7 @@ type heartbeat struct {
 	Ack     string `json:"ack"`
 }
 type assignment struct {
+	Mode    string `json:"mode,omitempty"`
 	Repeats int    `json:"repeats,omitempty"`
 	Action  string `json:"action,omitempty"`
 	Window  string `json:"window,omitempty"`
@@ -59,6 +62,9 @@ type assignment struct {
 }
 
 func (a assignment) validAction() bool {
+	if a.Mode != "" && (a.Action != "demo" || a.Mode != "echo") {
+		return false
+	}
 	if a.Repeats != 0 && (a.Action != "demo" || a.Repeats < 1 || a.Repeats > maxDemoPlays) {
 		return false
 	}
@@ -182,6 +188,8 @@ func (s *exchange) syncWithVoice(key [32]byte, method string, h heartbeat, a ass
 		if cmd := st.Command; cmd != nil && cmd.State == "pending" {
 			same := reflect.DeepEqual(h.settings, cmd.settings)
 			switch {
+			case cmd.Mode != "" && !h.LessonModes:
+				cmd.State = "cancelled"
 			case cmd.Repeats > 1 && h.MaxDemoPlays < cmd.Repeats:
 				cmd.State = "cancelled"
 			case st.pendingVoice != nil && st.pendingVoice != st.voice:
@@ -192,13 +200,16 @@ func (s *exchange) syncWithVoice(key [32]byte, method string, h heartbeat, a ass
 				} else if st.pendingVoice != nil && st.voiceWindow != h.Window {
 					cmd.State = "cancelled"
 				}
-			case h.Done == cmd.ID && (cmd.Repeats <= 1 || h.DemoPlays == cmd.Repeats) && same && h.Running == (cmd.Action != "stop") && h.Demo == (cmd.Action == "demo"):
+			case h.Done == cmd.ID && cmd.Mode == h.Mode && (cmd.Repeats <= 1 || h.DemoPlays == cmd.Repeats) && same && h.Running == (cmd.Action != "stop") && h.Demo == (cmd.Action == "demo"):
 				cmd.State = "applied"
 			case h.Window != cmd.Window:
 				cmd.State = "cancelled"
 			}
 		}
 	case "PUT":
+		if a.Mode != "" && !st.Device.LessonModes {
+			return nil, 409
+		}
 		if a.Repeats > 1 && st.Device.MaxDemoPlays < a.Repeats {
 			return nil, 409
 		}

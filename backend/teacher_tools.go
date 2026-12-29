@@ -35,6 +35,7 @@ func (s *exchange) bound(g grant) (tabletStatus, error) {
 }
 
 type teacherInput struct {
+	Mode     string    `json:"mode,omitempty" jsonschema:"Only play_example. echo alternates example and metronome-only response. repeats counts pairs (default 3). Omit mode for plain demo."`
 	Repeats  *int      `json:"repeats,omitempty" jsonschema:"Only play_example: total plays 1-8 with one count-in. Omit for one play."`
 	Request  string    `json:"request_id" jsonschema:"Unique label for this instruction. Reuse only on retry, e.g. run-12."`
 	BPM      int       `json:"bpm,omitempty" jsonschema:"40 to 140. Omit to keep tempo."`
@@ -75,7 +76,15 @@ func (s *exchange) dispatch(ctx context.Context, action string, in teacherInput)
 	if err != nil {
 		return nil, err
 	}
-	a := assignment{settings: st.Device.settings, Tab: g.Tab, Action: action}
+	a := assignment{settings: st.Device.settings, Tab: g.Tab, Action: action, Mode: in.Mode}
+	if in.Mode != "" {
+		if action != "demo" || in.Mode != "echo" || !st.Device.LessonModes {
+			return nil, errors.New("Проверьте режим показа и обновите планшет до 0.8.")
+		}
+		if in.Repeats == nil {
+			a.Repeats = 3
+		}
+	}
 	if in.Repeats != nil {
 		if action != "demo" || *in.Repeats < 1 || *in.Repeats > maxDemoPlays {
 			return nil, errors.New("Только для play_example допустимо от 1 до 8 проигрываний.")
@@ -136,6 +145,9 @@ func (s *exchange) dispatch(ctx context.Context, action string, in teacherInput)
 	tick := time.NewTicker(250 * time.Millisecond)
 	defer tick.Stop()
 	answer := fields{"command_id": a.ID, "state": "pending", "bpm": a.BPM, "task": a.Task}
+	if a.Mode != "" {
+		answer["mode"] = a.Mode
+	}
 	if a.Repeats > 1 {
 		answer["repeats"] = a.Repeats
 	}
@@ -259,6 +271,8 @@ func (s *exchange) lessonStatus(g grant) (*mcp.CallToolResult, any, error) {
 	}
 	d := st.Device
 	out := fields{"online": st.Online, "running": d.Running, "demo": d.Demo, "remote": d.Window != "", "sharing": d.Sharing, "source": d.Source, "bpm": d.BPM, "task": d.Task, "exercise": d.Exercise, "control_scope": g.Scope == bothScopes}
+	out["lesson_modes"] = d.LessonModes
+	out["mode"] = d.Mode
 	out["max_demo_plays"] = max(1, d.MaxDemoPlays)
 	if d.Demo {
 		out["demo_plays"] = max(1, d.DemoPlays)
