@@ -27,7 +27,7 @@ type tabletStatus struct {
 
 func (s *exchange) bound(g grant) (tabletStatus, error) {
 	var st tabletStatus
-	body, status := s.syncStation(g.Key, "GET", heartbeat{}, assignment{})
+	body, status := s.syncWithVoice(g.Key, "GET", heartbeat{}, assignment{}, &g)
 	if status != 200 || json.Unmarshal(body, &st) != nil || st.Device.Tab != g.Tab || !st.Online {
 		return tabletStatus{}, errors.New("Планшет не на связи либо сменился сеанс привязки.")
 	}
@@ -110,7 +110,7 @@ func (s *exchange) dispatch(ctx context.Context, action string, in teacherInput)
 			return nil, errors.New("Проверьте разрешение управления, состояние воспроизведения и отправку сводок.")
 		}
 		a.ID = randomCommandID()
-		_, code := s.syncStation(g.Key, "PUT", heartbeat{}, a)
+		_, code := s.syncWithVoice(g.Key, "PUT", heartbeat{}, a, &g)
 		if code != 200 {
 			history.Unlock()
 			return nil, errors.New("Команда не принята. Обновите состояние планшета.")
@@ -170,6 +170,10 @@ func (s *exchange) teacherResult(ctx context.Context, g grant, in lookupRun) (*m
 	for {
 		s.Lock()
 		s.purge(s.now())
+		if g.Voice && (!s.activeVoice(g) || !s.stations[g.Key].Device.Sharing) {
+			s.Unlock()
+			return nil, noVoice
+		}
 		for _, l := range s.lessons {
 			if l.key == g.Key && l.result.ID == in.ID && l.result.AssignmentID == in.ID {
 				s.Unlock()
@@ -205,17 +209,7 @@ func teacherTransport(s *exchange) http.Handler {
 			if err != nil {
 				return nil, nil, err
 			}
-			st, err := s.bound(g)
-			if err != nil {
-				return nil, nil, err
-			}
-			d := st.Device
-			out := fields{"online": st.Online, "running": d.Running, "demo": d.Demo, "remote": d.Window != "", "sharing": d.Sharing, "source": d.Source, "bpm": d.BPM, "task": d.Task, "exercise": d.Exercise, "control_scope": g.Scope == bothScopes}
-			if st.Command != nil {
-				out["command_id"] = st.Command.ID
-				out["state"] = st.Command.State
-			}
-			return output(out), nil, nil
+			return s.lessonStatus(g)
 		})
 	for name, action := range map[string]string{"set_exercise": "", "play_example": "demo", "start_exercise": "start"} {
 		desc := map[string]string{"": "Assign without playing.", "demo": "Play an example on the tablet speaker without scoring.", "start": "Start a scored attempt after four clicks. On explicit readiness only. Use get_result with returned attempt_id."}[action]
@@ -242,3 +236,17 @@ func teacherTransport(s *exchange) http.Handler {
 	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, DisableLocalhostProtection: true, MaxRequestBodyBytes: 32 << 10})
 }
 func randomCommandID() string { var b [16]byte; rand.Read(b[:]); return hex.EncodeToString(b[:]) }
+
+func (s *exchange) lessonStatus(g grant) (*mcp.CallToolResult, any, error) {
+	st, err := s.bound(g)
+	if err != nil {
+		return nil, nil, err
+	}
+	d := st.Device
+	out := fields{"online": st.Online, "running": d.Running, "demo": d.Demo, "remote": d.Window != "", "sharing": d.Sharing, "source": d.Source, "bpm": d.BPM, "task": d.Task, "exercise": d.Exercise, "control_scope": g.Scope == bothScopes}
+	if st.Command != nil {
+		out["command_id"] = st.Command.ID
+		out["state"] = st.Command.State
+	}
+	return output(out), nil, nil
+}

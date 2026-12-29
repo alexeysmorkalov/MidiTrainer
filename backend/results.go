@@ -10,6 +10,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"golang.org/x/time/rate"
 )
 
 // Temporary exchange for virtual input only. No account, index or disk storage.
@@ -59,6 +61,7 @@ type entry struct {
 	expires time.Time
 }
 type exchange struct {
+	joins    *rate.Limiter
 	stations map[[32]byte]*station
 	sync.Mutex
 	items      map[[32]byte]entry
@@ -69,12 +72,16 @@ type exchange struct {
 }
 
 func newExchange() *exchange {
-	return &exchange{stations: make(map[[32]byte]*station), items: make(map[[32]byte]entry), now: time.Now}
+	return &exchange{joins: voiceLimiter(), stations: make(map[[32]byte]*station), items: make(map[[32]byte]entry), now: time.Now}
 }
 
 func (s *exchange) purge(now time.Time) {
 	for k, st := range s.stations {
-		if now.Sub(st.Seen) >= 2*time.Minute {
+		ttl := 2 * time.Minute
+		if st.voice != nil && st.voice.history != nil {
+			ttl = lifetime
+		}
+		if now.Sub(st.Seen) >= ttl {
 			delete(s.stations, k)
 		}
 	}
