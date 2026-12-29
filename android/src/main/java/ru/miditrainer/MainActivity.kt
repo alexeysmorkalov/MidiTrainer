@@ -60,6 +60,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun LessonScreen(t: Trainer) {
     var sheet by remember { mutableStateOf("") }
+    LaunchedEffect(t.running) { if (t.running) sheet = "" }
     if (sheet.isNotEmpty()) Settings(t, sheet == "midi") { sheet = "" }
     val config = t.current
     Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -216,6 +217,11 @@ private fun Settings(t: Trainer, usb: Boolean, dismiss: () -> Unit) {
                     Button(onClick = { if (t.link(raw)) dismiss() else error = true }) { Text("Принимать задания") }
                 } else {
                     Text(t.connection)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = t.remote,onCheckedChange = { t.allowControl(it) })
+                        Text("Разрешить преподавателю запуск и остановку")
+                    }
+                    Text("Пока урок открыт, преподаватель может начать отсчёт или включить образец на планшете. В разборе такта управление приостановлено.")
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = t.sending,onCheckedChange = { t.consent(it) })
                         Text("Отправлять сводки в облачный чат")

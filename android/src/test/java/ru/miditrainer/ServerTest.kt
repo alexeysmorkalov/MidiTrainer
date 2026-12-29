@@ -57,5 +57,28 @@ class ServerTest {
         val results = JSONArray(teacher("lessons"))
         val item = (0 until results.length()).map { results.getJSONObject(it) }.single { it.optString("assignmentId")==next }
         assertEquals("[0,1,2,4,5,6]",item.getJSONArray("targets").toString())
+
+        val window = uid()
+        fun sync(w: String, running: Boolean, done: String) = JSONObject(api.post("lesson-control",key,
+            heartbeat(tab,next,custom.setup,running,false,w,done,true)).second)
+        sync(window,false,"")
+        val runId = uid()
+        val request = JSONObject().put("task","custom").put("bpm",65).put("tab",tab)
+            .put("id",runId).put("exercise",exercise).put("action","start").put("window",window)
+        teacher("lesson-control",request)
+        val start = pendingOrder(sync(window,false,""),tab,next,0)!!
+        assertTrue(start.allowed(window,false))
+        assertFalse(start.allowed(window,true))
+        assertFalse(start.allowed(uid(),false))
+        assertFalse(start.allowed("",false))
+        val live = uid()
+        assertEquals("applied",sync(live,true,runId).getJSONObject("command").getString("state"))
+        assertNull(pendingOrder(sync(live,true,runId),tab,runId,0))
+        val stopId = uid()
+        teacher("lesson-control",request.put("action","stop").put("window",live).put("id",stopId))
+        val stop = pendingOrder(sync(live,true,runId),tab,runId,0)!!
+        assertTrue(stop.allowed(live,true))
+        assertFalse(stop.allowed(live,false))
+        assertEquals("applied",sync(uid(),false,stopId).getJSONObject("command").getString("state"))
     }
 }

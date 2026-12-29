@@ -94,3 +94,52 @@ func TestLessonControl(t *testing.T) {
 		t.Fatal("missing confirmation")
 	}
 }
+
+func TestRemoteCommands(t *testing.T) {
+	now := time.Now()
+	s := newExchange()
+	s.now = func() time.Time { return now }
+	var key [32]byte
+	h := heartbeat{Tab: strings.Repeat("a", 32), Protocol: 1, Source: "screen", settings: settings{Task: "pulse", BPM: 60}}
+	a := assignment{ID: strings.Repeat("b", 32), Tab: h.Tab, settings: h.settings, Action: "demo", Window: strings.Repeat("c", 32)}
+	req := func(method string, want int, state string) {
+		t.Helper()
+		body, code := s.syncStation(key, method, h, a)
+		if code != want || !strings.Contains(string(body), state) {
+			t.Fatalf("%s %d %s", method, code, body)
+		}
+	}
+	req("POST", 200, "")
+	req("PUT", 409, "")
+	h.Window = a.Window
+	req("POST", 200, "")
+	req("PUT", 200, "pending")
+	h.Ack = a.ID
+	req("POST", 200, "pending")
+	h.Running = true
+	h.Demo = true
+	h.Done = a.ID
+	h.Window = strings.Repeat("d", 32)
+	req("POST", 200, "applied")
+	req("PUT", 200, "applied")
+	a.ID = strings.Repeat("e", 32)
+	a.Window = h.Window
+	req("PUT", 409, "")
+	a.Action = "stop"
+	req("PUT", 200, "pending")
+	h.Window = ""
+	req("POST", 200, "cancelled")
+	h.Window = a.Window
+	h.Running = false
+	h.Demo = false
+	req("POST", 200, "")
+	a.Action = "start"
+	a.ID = strings.Repeat("f", 32)
+	req("PUT", 200, "pending")
+	now = now.Add(11 * time.Second)
+	req("POST", 200, "expired")
+	a.Action = "unknown"
+	if a.validAction() {
+		t.Fatal("unrecognized action accepted")
+	}
+}
