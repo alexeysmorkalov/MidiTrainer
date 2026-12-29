@@ -85,7 +85,7 @@ private fun LessonScreen(t: Trainer) {
                 Column(Modifier.weight(1f)) {
                     Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                     Text((if (score.hand == "right") "Правая" else "Левая") +
-                        " рука" + (if (t.demo) " · образец" else ""), color = muted, fontSize = 13.sp)
+                        " рука" + (if (t.demo) " · образец ${t.demoPass}/${t.demoPlays}" else ""), color = muted, fontSize = 13.sp)
                 }
                 if (!t.running) {
                     if (t.drill != null) {
@@ -107,6 +107,18 @@ private fun LessonScreen(t: Trainer) {
                         }
                     }
                     TextButton(onClick = { t.start(listen = true) }) { Text("Слушать") }
+                    var choosePlays by remember { mutableStateOf(false) }
+                    Box {
+                        TextButton(onClick = { choosePlays = true }) { Text("Повторить") }
+                        DropdownMenu(choosePlays,{ choosePlays = false }) {
+                            for (count in 2..MAX_PLAYS) {
+                                DropdownMenuItem(text = { Text("Слушать × $count") },onClick = {
+                                    choosePlays = false
+                                    t.start(listen = true, repeats = count)
+                                })
+                            }
+                        }
+                    }
                     if (t.midi.canSend) TextButton(onClick = { t.start(true,true) }) { Text("На Yamaha") }
                 }
             }

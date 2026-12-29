@@ -85,7 +85,7 @@ fun evaluate(setup: Setup, attacks: List<Attack>): Result {
     return Result(offsets, groups.size - offsets.count { it != null }, wrong, mistake)
 }
 
-data class Order(val id: String, val setup: Setup, val action: String = "", val window: String = "") {
+data class Order(val id: String, val setup: Setup, val action: String = "", val window: String = "", val repeats: Int = 1) {
     fun allowed(currentWindow: String, running: Boolean): Boolean =
         action in listOf("start","demo","stop") && window.isNotEmpty() &&
             window == currentWindow && running == (action == "stop")
@@ -95,6 +95,8 @@ fun pendingOrder(response: JSONObject, tab: String, ack: String, elapsed: Long):
     if (cmd.getString("state") != "pending" || tab != cmd.getString("tab") || cmd.getString("id") == ack) return null
     val remaining = Instant.parse(cmd.getString("until")).toEpochMilli() - Instant.parse(response.getString("now")).toEpochMilli()
     if (remaining <= elapsed) return null
+    val repeats = if (cmd.has("repeats")) cmd.opt("repeats") as? Int ?: return null else 1
+    if (repeats !in 1..MAX_PLAYS || (repeats > 1 && cmd.optString("action") != "demo")) return null
     return Order(cmd.getString("id"), Setup(cmd.getString("task"), cmd.getInt("bpm"),
-        cmd.optJSONObject("exercise")?.let { Exercise.parse(it) }),cmd.optString("action"),cmd.optString("window"))
+        cmd.optJSONObject("exercise")?.let { Exercise.parse(it) }),cmd.optString("action"),cmd.optString("window"),repeats)
 }
