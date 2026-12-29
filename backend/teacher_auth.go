@@ -33,7 +33,13 @@ const (
 	bothScopes     = readScope + " " + controlScope
 )
 
+// Only teacherAuth's lock protects progress. No request values are recorded.
+type progress struct {
+	stage   string
+	expires time.Time
+}
 type grant struct {
+	progress   *progress
 	History    *sessionHistory
 	Key        [32]byte
 	Tab, Scope string
@@ -46,6 +52,7 @@ type ticket struct {
 }
 type teacherAuth struct {
 	sync.Mutex
+	latest  map[[32]byte]*progress
 	entries map[[32]byte]ticket
 	now     func() time.Time
 }
@@ -131,11 +138,16 @@ func (a *teacherAuth) authorize(w http.ResponseWriter, r *http.Request) {
 	}
 	raw := strings.TrimSpace(p.Get("pair"))
 	t, ok := a.lookup(raw, "pair")
-	if !ok || p.Get("accept") != "yes" || (scope == bothScopes && t.Scope != bothScopes) {
+	if !ok {
+		respond(w, 400, fields{"error": "invalid_request", "error_description": "Код неверен, уже использован или истёк. Начните подключение заново в ChatGPT с новым кодом."})
+		return
+	}
+	if p.Get("accept") != "yes" || (scope == bothScopes && t.Scope != bothScopes) {
 		invalid(w)
 		return
 	}
 	delete(a.entries, digest(raw))
+	t.progress.stage = "redirect_issued"
 	t.Scope = scope
 	code := a.issue(ticket{grant: t.grant, Kind: "code", Redirect: p.Get("redirect_uri"), Challenge: p.Get("code_challenge")}, time.Minute)
 	q := url.Values{"code": {code}, "iss": {issuer}, "state": {p.Get("state")}}
@@ -149,6 +161,22 @@ func (a *teacherAuth) token(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := r.PostForm
+	if t, ok := a.lookup(p.Get("code"), "code"); ok {
+		switch {
+		case p.Get("client_id") != clientID:
+			t.progress.stage = "token_client"
+		case p.Get("resource") != resource:
+			t.progress.stage = "token_resource"
+		case p.Get("grant_type") != "authorization_code":
+			t.progress.stage = "token_grant_type"
+		case p.Get("redirect_uri") != t.Redirect:
+			t.progress.stage = "token_redirect"
+		case !verifierRE.MatchString(p.Get("code_verifier")) || challenge(p.Get("code_verifier")) != t.Challenge:
+			t.progress.stage = "token_pkce"
+		case p.Get("scope") != "" && scopeOf(p.Get("scope")) != t.Scope:
+			t.progress.stage = "token_scope"
+		}
+	}
 	if p.Get("client_id") != clientID || p.Get("resource") != resource {
 		invalid(w)
 		return
@@ -179,13 +207,16 @@ func (a *teacherAuth) token(w http.ResponseWriter, r *http.Request) {
 	if kind == "refresh" {
 		maps.DeleteFunc(a.entries, func(_ [32]byte, other ticket) bool { return other.Kind == "access" && other.History == t.History })
 	}
+	if kind == "code" {
+		t.progress.stage = "token_issued"
+	}
 	access := a.issue(ticket{grant: t.grant, Kind: "access"}, ttl)
 	refresh := a.issue(ticket{grant: t.grant, Kind: "refresh"}, t.Until.Sub(a.now()))
 	respond(w, 200, fields{"access_token": access, "token_type": "Bearer", "expires_in": int(ttl.Seconds()), "refresh_token": refresh, "scope": t.Scope})
 }
 
 func registerTeacher(mux *http.ServeMux, s *exchange) {
-	a := &teacherAuth{entries: make(map[[32]byte]ticket), now: s.now}
+	a := &teacherAuth{latest: make(map[[32]byte]*progress), entries: make(map[[32]byte]ticket), now: s.now}
 	limiter := rate.NewLimiter(15, 50)
 	guard := func(pattern string, fn http.HandlerFunc) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
@@ -260,7 +291,17 @@ func registerTeacher(mux *http.ServeMux, s *exchange) {
 			invalid(w)
 			return
 		}
+		maps.DeleteFunc(a.latest, func(_ [32]byte, p *progress) bool { return !a.now().Before(p.expires) })
+		if req.Action == "status" {
+			stage := "unknown"
+			if p := a.latest[key]; p != nil {
+				stage = p.stage
+			}
+			respond(w, 200, fields{"stage": stage})
+			return
+		}
 		if req.Action == "revoke" {
+			delete(a.latest, key)
 			maps.DeleteFunc(a.entries, func(_ [32]byte, t ticket) bool { return t.Key == key })
 			w.WriteHeader(204)
 			return
@@ -282,11 +323,13 @@ func registerTeacher(mux *http.ServeMux, s *exchange) {
 			return
 		}
 		maps.DeleteFunc(a.entries, func(_ [32]byte, t ticket) bool { return t.Key == key && t.Kind == "pair" })
-		if len(a.entries) >= 512 {
+		if len(a.entries) >= 512 || (len(a.latest) >= 512 && a.latest[key] == nil) {
 			w.WriteHeader(429)
 			return
 		}
-		raw = a.issue(ticket{grant: grant{&sessionHistory{issued: make(map[string]assignment), input: make(map[string][32]byte)}, key, tab, scope, a.now().Add(12 * time.Hour)}, Kind: "pair"}, 10*time.Minute)
+		p := &progress{stage: "pair_issued", expires: a.now().Add(15 * time.Minute)}
+		a.latest[key] = p
+		raw = a.issue(ticket{grant: grant{p, &sessionHistory{issued: make(map[string]assignment), input: make(map[string][32]byte)}, key, tab, scope, a.now().Add(12 * time.Hour)}, Kind: "pair"}, 10*time.Minute)
 		respond(w, 201, fields{"pair": raw, "expires_in": 600})
 	}))
 	transport := teacherTransport(s)
@@ -294,6 +337,9 @@ func registerTeacher(mux *http.ServeMux, s *exchange) {
 		raw, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		a.Lock()
 		t, valid := a.lookup(raw, "access")
+		if ok && valid {
+			t.progress.stage = "mcp_received"
+		}
 		a.Unlock()
 		if !ok || !valid {
 			w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+issuer+discovery+`", scope="`+bothScopes+`"`)

@@ -9,7 +9,7 @@ import urllib.request
 from result import NoRedirect
 
 parser = argparse.ArgumentParser()
-parser.add_argument("action", choices=["pair", "revoke"])
+parser.add_argument("action", choices=["pair", "status", "revoke"])
 parser.add_argument("--key", type=Path, default=Path("/workspace/.miditrainer-tools/lesson.key"))
 parser.add_argument("--output", type=Path)
 parser.add_argument("--read-only", action="store_true")
@@ -32,6 +32,8 @@ try:
             with os.fdopen(fd, "w") as out:
                 out.write(pair + "\n")
             print("Одноразовый код сохранён. Действует 10 минут.")
+        elif args.action == "status":
+            print(json.load(res)["stage"])
         else:
             print("Доступ MCP для канала отозван.")
 except urllib.error.HTTPError as error:
