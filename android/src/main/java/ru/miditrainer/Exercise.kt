@@ -58,6 +58,9 @@ data class Exercise(val id: String, val revision: Int, val title: String, val ha
 }
 
 fun noteName(n: Int) = listOf("До","До♯","Ре","Ре♯","Ми","Фа","Фа♯","Соль","Соль♯","Ля","Ля♯","Си")[n%12]
+private val pitchNames = listOf("C","C♯","D","D♯","E","F","F♯","G","G♯","A","A♯","B")
+internal fun pitchLabel(midi: Int) = pitchNames[midi % 12] + (midi / 12 - 1)
+
 
 // Short offline checks for the same grid accepted from the teacher.
 val rhythmChecks = listOf("eighth" to "Восьмые", "triplet" to "Триоли", "shuffle" to "Shuffle 2:1")
