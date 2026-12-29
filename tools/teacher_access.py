@@ -9,7 +9,7 @@ import urllib.request
 from result import NoRedirect
 
 parser = argparse.ArgumentParser()
-parser.add_argument("action", choices=["pair", "status", "revoke"])
+parser.add_argument("action", choices=["pair", "status", "trace", "revoke"])
 parser.add_argument("--key", type=Path, default=Path("/workspace/.miditrainer-tools/lesson.key"))
 parser.add_argument("--output", type=Path)
 parser.add_argument("--read-only", action="store_true")
@@ -37,6 +37,11 @@ try:
             with os.fdopen(fd, "w") as out:
                 out.write(pair + "\n")
             print("Код сохранён. Срок в секундах", data["expires_in"])
+        elif args.action == "trace":
+            data = json.load(res)
+            print("Версия", data["revision"])
+            for event in data["events"]:
+                print(event["at"], event["step"])
         elif args.action == "status":
             print(json.load(res)["stage"])
         else:
