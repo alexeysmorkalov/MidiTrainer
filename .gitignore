@@ -31,3 +31,12 @@ test-results/
 *.sqlite3-*
 *.db
 *.db-*
+
+# Android
+.gradle/
+.kotlin/
+android/build/
+android/local.properties
+*.jks
+*.keystore
+*.apk

@@ -1,0 +1,30 @@
+package ru.miditrainer
+
+import java.net.HttpURLConnection
+import java.net.URL
+import org.json.JSONObject
+
+class Transport(private val host: String = HOST) {
+    fun post(endpoint: String, token: String, json: String): Pair<Int, String> {
+        val connection = URL("$host/api/$endpoint").openConnection() as HttpURLConnection
+        return try {
+            connection.apply {
+                connectTimeout = 4000
+                readTimeout = 5000
+                instanceFollowRedirects = false
+                useCaches = false
+                requestMethod = "POST"
+                doOutput = true
+                setRequestProperty("Authorization", "Bearer $token")
+                setRequestProperty("Content-Type", "application/json")
+            }
+            connection.outputStream.use { it.write(json.toByteArray()) }
+            val code = connection.responseCode
+            code to if (code == 200) connection.inputStream.bufferedReader().use { it.readText() } else ""
+        } finally { connection.disconnect() }
+    }
+}
+
+fun heartbeat(tab: String, ack: String, setup: Setup, running: Boolean, midi: Boolean) =
+    JSONObject().put("tab", tab).put("ack", ack).put("task", setup.task).put("bpm", setup.bpm)
+        .put("running", running).put("source", if (midi) "midi" else "screen").toString()
