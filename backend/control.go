@@ -32,7 +32,11 @@ func (s settings) valid() bool {
 }
 
 type heartbeat struct {
-	Protocol int `json:"protocol,omitempty"`
+	Window   string `json:"window,omitempty"`
+	Done     string `json:"done,omitempty"`
+	Sharing  bool   `json:"sharing,omitempty"`
+	Demo     bool   `json:"demo,omitempty"`
+	Protocol int    `json:"protocol,omitempty"`
 	settings
 	Tab     string `json:"tab"`
 	Source  string `json:"source"`
@@ -40,10 +44,24 @@ type heartbeat struct {
 	Ack     string `json:"ack"`
 }
 type assignment struct {
+	Action string `json:"action,omitempty"`
+	Window string `json:"window,omitempty"`
 	settings
 	Tab string `json:"tab"`
 	ID  string `json:"id"`
 }
+
+func (a assignment) validAction() bool {
+	switch a.Action {
+	case "":
+		return a.Window == ""
+	case "start", "demo", "stop":
+		return idPattern.MatchString(a.Window)
+	default:
+		return false
+	}
+}
+
 type command struct {
 	assignment
 	Until time.Time `json:"until"`
@@ -77,13 +95,15 @@ func (s *exchange) control(w http.ResponseWriter, r *http.Request) {
 		case "POST":
 			key = sha256.Sum256([]byte(token))
 			if dec.Decode(&update) != nil || !update.settings.valid() || (update.Protocol != 0 && update.Protocol != 1) || (update.Task == "custom" && update.Protocol != 1) || !idPattern.MatchString(update.Tab) ||
+				(update.Window != "" && (update.Protocol != 1 || !idPattern.MatchString(update.Window))) ||
+				(update.Done != "" && !idPattern.MatchString(update.Done)) ||
 				(update.Ack != "" && !idPattern.MatchString(update.Ack)) ||
 				(update.Source != "screen" && update.Source != "midi" && update.Source != "waiting") {
 				w.WriteHeader(400)
 				return
 			}
 		case "PUT":
-			if dec.Decode(&order) != nil || !order.settings.valid() || !idPattern.MatchString(order.Tab) || !idPattern.MatchString(order.ID) {
+			if dec.Decode(&order) != nil || !order.validAction() || !order.settings.valid() || !idPattern.MatchString(order.Tab) || !idPattern.MatchString(order.ID) {
 				w.WriteHeader(400)
 				return
 			}
@@ -136,14 +156,28 @@ func (s *exchange) syncStation(key [32]byte, method string, h heartbeat, a assig
 		}
 		st.Device = h
 		st.Seen = now
-		if cmd := st.Command; cmd != nil && cmd.State == "pending" && h.Ack == cmd.ID && reflect.DeepEqual(h.settings, cmd.settings) {
-			cmd.State = "applied"
+		if cmd := st.Command; cmd != nil && cmd.State == "pending" {
+			same := reflect.DeepEqual(h.settings, cmd.settings)
+			switch {
+			case cmd.Action == "":
+				if h.Ack == cmd.ID && same {
+					cmd.State = "applied"
+				}
+			case h.Done == cmd.ID && same && h.Running == (cmd.Action != "stop") && h.Demo == (cmd.Action == "demo"):
+				cmd.State = "applied"
+			case h.Window != cmd.Window:
+				cmd.State = "cancelled"
+			}
 		}
 	case "PUT":
 		if !online || st.Device.Tab != a.Tab || (a.Task == "custom" && st.Device.Protocol != 1) {
 			return nil, 409
 		}
 		if st.Command == nil || !reflect.DeepEqual(st.Command.assignment, a) {
+			if a.Action != "" && (st.Device.Window != a.Window || st.Device.Protocol != 1 ||
+				st.Device.Running != (a.Action == "stop") || (a.Action == "stop" && !reflect.DeepEqual(st.Device.settings, a.settings))) {
+				return nil, 409
+			}
 			if st.Command != nil && st.Command.State == "pending" {
 				return nil, 409
 			}
@@ -159,6 +193,9 @@ func (s *exchange) syncStation(key [32]byte, method string, h heartbeat, a assig
 			ttl := 45 * time.Second
 			if st.Device.Protocol == 1 {
 				ttl = 90 * time.Second
+			}
+			if a.Action != "" {
+				ttl = 10 * time.Second
 			}
 			st.Command = &command{a, now.Add(ttl), "pending"}
 		}

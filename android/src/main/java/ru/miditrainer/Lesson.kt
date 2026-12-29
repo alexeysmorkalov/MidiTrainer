@@ -85,12 +85,16 @@ fun evaluate(setup: Setup, attacks: List<Attack>): Result {
     return Result(offsets, groups.size - offsets.count { it != null }, wrong, mistake)
 }
 
-data class Order(val id: String, val setup: Setup)
+data class Order(val id: String, val setup: Setup, val action: String = "", val window: String = "") {
+    fun allowed(currentWindow: String, running: Boolean): Boolean =
+        action in listOf("start","demo","stop") && window.isNotEmpty() &&
+            window == currentWindow && running == (action == "stop")
+}
 fun pendingOrder(response: JSONObject, tab: String, ack: String, elapsed: Long): Order? {
     val cmd = response.optJSONObject("command") ?: return null
     if (cmd.getString("state") != "pending" || tab != cmd.getString("tab") || cmd.getString("id") == ack) return null
     val remaining = Instant.parse(cmd.getString("until")).toEpochMilli() - Instant.parse(response.getString("now")).toEpochMilli()
     if (remaining <= elapsed) return null
     return Order(cmd.getString("id"), Setup(cmd.getString("task"), cmd.getInt("bpm"),
-        cmd.optJSONObject("exercise")?.let { Exercise.parse(it) }))
+        cmd.optJSONObject("exercise")?.let { Exercise.parse(it) }),cmd.optString("action"),cmd.optString("window"))
 }

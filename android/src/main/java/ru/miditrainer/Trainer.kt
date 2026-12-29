@@ -13,6 +13,30 @@ class Trainer(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("lesson", 0)
     private val transport = Transport()
     private val tab = uid()
+    private var window = uid()
+    private var done = ""
+    var remote by mutableStateOf(prefs.getBoolean("remote",false))
+        private set
+    private fun activeWindow() = if (remote && drill == null) window else ""
+
+    fun allowControl(enabled: Boolean) {
+        window = uid()
+        remote = enabled
+        prefs.edit().putBoolean("remote",enabled).apply()
+    }
+
+    private fun control(order: Order): String {
+        if (!order.allowed(activeWindow(),running)) return "Команда устарела"
+        if (order.action == "stop") {
+            stop("Остановлено преподавателем")
+            done = order.id
+            return "Остановлено преподавателем"
+        }
+        configure(order.setup,order.id)
+        start(listen = order.action == "demo",command = order.id)
+        return "Запуск преподавателем"
+    }
+
     private var ack = prefs.getString("assignment","").orEmpty()
     private var syncJob: Job? = null
     private var playJob: Job? = null
@@ -53,6 +77,7 @@ class Trainer(app: Application) : AndroidViewModel(app) {
 
     fun configure(next: Setup, assignment: String = "") {
         if (running) return
+        window = uid()
         ack = assignment
         if (assignment.isNotEmpty() && next.exercise != null) {
             received = next.exercise
@@ -71,6 +96,7 @@ class Trainer(app: Application) : AndroidViewModel(app) {
 
     fun focus(bar: Int?) {
         if (running) return
+        window = uid()
         if (bar == null) {
             if (drill == null) return
             drill = null
@@ -121,11 +147,13 @@ class Trainer(app: Application) : AndroidViewModel(app) {
         connection = "Локальное занятие"
         pending.clear()
         delivery = ""
+        allowControl(false)
         consent(false)
         prefs.edit().remove("assignment").remove("token").remove("pending").apply()
     }
 
     fun resume() {
+        window = uid()
         midi.start()
         syncJob?.cancel()
         syncJob = viewModelScope.launch {
@@ -134,7 +162,8 @@ class Trainer(app: Application) : AndroidViewModel(app) {
                 if (key.isNotEmpty()) {
                     try {
                         val sent = SystemClock.elapsedRealtime()
-                        val body = heartbeat(tab,ack,setup,running,useMidi)
+                        val body = heartbeat(tab,ack,setup,running,useMidi,
+                            activeWindow(),done,sending && pending.size < 24,demo)
                         val (code,json) = withContext(Dispatchers.IO) { transport.post("lesson-control",key,body) }
                         if (key == token) {
                             online = code == 200
@@ -143,7 +172,8 @@ class Trainer(app: Application) : AndroidViewModel(app) {
                                 200 -> {
                                     val order = pendingOrder(JSONObject(json),tab,ack,SystemClock.elapsedRealtime()-sent)
                                     when {
-                                        order == null -> "Планшет на связи"
+                                        order == null -> if (remote && drill == null) "На связи · управление включено" else "Планшет на связи"
+                                        order.action.isNotEmpty() -> control(order)
                                         running -> "Задание после попытки"
                                         else -> {
                                             configure(order.setup,order.id)
@@ -174,7 +204,7 @@ class Trainer(app: Application) : AndroidViewModel(app) {
                         }
                     }
                 }
-                delay(2000)
+                delay(if (remote && linked) 1000 else 2000)
             }
         }
     }
@@ -199,6 +229,7 @@ class Trainer(app: Application) : AndroidViewModel(app) {
     }
 
     fun stop(reason: String = "Попытка остановлена") {
+        window = uid()
         playJob?.cancel()
         if (external) midi.endChord()
         ready = false
@@ -210,9 +241,10 @@ class Trainer(app: Application) : AndroidViewModel(app) {
         summary = reason
     }
 
-    fun start(listen: Boolean = false, yamaha: Boolean = false) {
+    fun start(listen: Boolean = false, yamaha: Boolean = false, command: String = "") {
         if (running || (useMidi && !midi.ready)) return
         if (yamaha && (!listen || !midi.canSend)) return
+        window = uid()
         demo = listen
         external = yamaha
         val assignment = ack
@@ -230,6 +262,7 @@ class Trainer(app: Application) : AndroidViewModel(app) {
                 val samples = withContext(Dispatchers.Default) { renderAudio(setup, listen && !yamaha) }
                 sound.play(samples)
                 ready = true
+                if (command.isNotEmpty()) done = command
                 var lastStep = -1
                 val deadline = SystemClock.elapsedRealtime() + (setup.period*(setup.score.beats+4)).toLong() + 2000
                 while (true) {
@@ -263,6 +296,7 @@ class Trainer(app: Application) : AndroidViewModel(app) {
             sound.stop()
             track = null
             running = false
+            window = uid()
             val score = evaluate(setup,attacks)
             result = score
             summary = "${setup.bpm} BPM · " + score.summary
@@ -273,7 +307,7 @@ class Trainer(app: Application) : AndroidViewModel(app) {
             val edit = prefs.edit().putString("summary",summary)
             if (linked && sending) {
                 if (pending.size < 24) {
-                    pending.add(score.payload(setup,if (useMidi) "midi" else "screen",assignment=assignment))
+                    pending.add(score.payload(setup,if (useMidi) "midi" else "screen",id=command.ifEmpty { uid() },assignment=assignment))
                     edit.putString("pending",pending.joinToString("\n"))
                     delivery = "В очереди на отправку: ${pending.size}"
                 } else delivery = "Очередь заполнена · новая сводка только на экране"
