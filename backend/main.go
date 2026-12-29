@@ -53,9 +53,11 @@ func main() {
 			results.Unlock()
 		}
 	}()
+	var probe oauthProbe
+	probe.listen()
 	srv := &http.Server{
 		Addr:              "127.0.0.1:18080",
-		Handler:           routes(results),
+		Handler:           probe.wrap(routes(results)),
 		ReadTimeout:       10 * time.Second,
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,
