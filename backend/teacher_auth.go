@@ -21,17 +21,45 @@ import (
 )
 
 const (
-	teacherHost    = "midi.xxxxxxxl.ru:8443"
-	issuer         = "https://" + teacherHost
-	resource       = issuer + "/teacher/mcp"
-	discovery      = "/.well-known/oauth-protected-resource/teacher/mcp"
-	redirect       = "https://chatgpt.com/connector_platform_oauth_redirect"
-	pluginRedirect = "https://chatgpt.com/connector/oauth/ZGLgkkUgQ4fv"
-	clientID       = "miditrainer-chatgpt"
-	readScope      = "lesson.read"
-	controlScope   = "lesson.control"
-	bothScopes     = readScope + " " + controlScope
+	standardHost     = "midi.xxxxxxxl.ru"
+	standardIssuer   = "https://" + standardHost
+	standardResource = standardIssuer + "/teacher/mcp"
+	teacherHost      = standardHost + ":8443"
+	issuer           = "https://" + teacherHost
+	resource         = issuer + "/teacher/mcp"
+	discovery        = "/.well-known/oauth-protected-resource/teacher/mcp"
+	redirect         = "https://chatgpt.com/connector_platform_oauth_redirect"
+	pluginRedirect   = "https://chatgpt.com/connector/oauth/ZGLgkkUgQ4fv"
+	clientID         = "miditrainer-chatgpt"
+	readScope        = "lesson.read"
+	controlScope     = "lesson.control"
+	bothScopes       = readScope + " " + controlScope
 )
+
+// Only exact authorities are trusted. Never derive an issuer from forwarding headers.
+func teacherIssuer(host string) string {
+	switch host {
+	case standardHost:
+		return standardIssuer
+	case teacherHost:
+		return issuer
+	default:
+		return ""
+	}
+}
+
+func teacherRoute443(r *http.Request) bool {
+	if r.URL.RawQuery != "" || r.URL.ForceQuery || r.URL.RawPath != "" {
+		return false
+	}
+	switch r.URL.Path {
+	case discovery, "/.well-known/oauth-protected-resource", "/.well-known/oauth-authorization-server":
+		return r.Method == "GET"
+	case "/oauth/token", "/teacher/mcp":
+		return r.Method == "POST"
+	}
+	return false
+}
 
 // Only teacherAuth's lock protects progress. No request values are recorded.
 type progress struct {
@@ -40,6 +68,7 @@ type progress struct {
 	expires time.Time
 }
 type grant struct {
+	Audience   string
 	DebugDay   bool
 	progress   *progress
 	History    *sessionHistory
@@ -133,9 +162,14 @@ func (a *teacherAuth) authorize(w http.ResponseWriter, r *http.Request) {
 			t.progress.event("consent_received")
 		}
 	}
+	audience := p.Get("resource")
+	callbackIssuer := issuer
+	if audience == standardResource {
+		callbackIssuer = standardIssuer
+	}
 	scope := scopeOf(p.Get("scope"))
 	if p.Get("response_type") != "code" || p.Get("client_id") != clientID || !allowedRedirect(p.Get("redirect_uri")) ||
-		p.Get("resource") != resource || scope == "" || p.Get("code_challenge_method") != "S256" ||
+		len(p["resource"]) != 1 || (audience != resource && audience != standardResource) || scope == "" || p.Get("code_challenge_method") != "S256" ||
 		!challengeRE.MatchString(p.Get("code_challenge")) || len(p.Get("state")) > 2048 {
 		reason(r, "invalid_parameters")
 		if ok {
@@ -174,8 +208,9 @@ func (a *teacherAuth) authorize(w http.ResponseWriter, r *http.Request) {
 	t.progress.mark("redirect_issued")
 	reason(r, "redirect_issued")
 	t.Scope = scope
+	t.Audience = audience
 	code := a.issue(ticket{grant: t.grant, Kind: "code", Redirect: p.Get("redirect_uri"), Challenge: p.Get("code_challenge")}, min(time.Minute, t.Expiry.Sub(a.now())))
-	q := url.Values{"code": {code}, "iss": {issuer}, "state": {p.Get("state")}}
+	q := url.Values{"code": {code}, "iss": {callbackIssuer}, "state": {p.Get("state")}}
 	w.Header().Set("Location", p.Get("redirect_uri")+"?"+q.Encode())
 	w.WriteHeader(303)
 }
@@ -187,6 +222,7 @@ func (a *teacherAuth) token(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := r.PostForm
+	expected := teacherIssuer(r.Host) + "/teacher/mcp"
 	reason(r, "unmatched_code")
 	if p.Get("grant_type") == "refresh_token" {
 		reason(r, "unmatched_refresh")
@@ -201,7 +237,7 @@ func (a *teacherAuth) token(w http.ResponseWriter, r *http.Request) {
 		case p.Get("client_id") != clientID:
 			t.progress.mark("token_client")
 			reason(r, "token_client")
-		case p.Get("resource") != resource:
+		case len(p["resource"]) != 1 || p.Get("resource") != expected || t.Audience != expected:
 			t.progress.mark("token_resource")
 			reason(r, "token_resource")
 		case p.Get("grant_type") != "authorization_code":
@@ -218,7 +254,7 @@ func (a *teacherAuth) token(w http.ResponseWriter, r *http.Request) {
 			reason(r, "token_scope")
 		}
 	}
-	if p.Get("client_id") != clientID || p.Get("resource") != resource {
+	if p.Get("client_id") != clientID || len(p["resource"]) != 1 || p.Get("resource") != expected {
 		invalid(w)
 		return
 	}
@@ -238,7 +274,7 @@ func (a *teacherAuth) token(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t, ok := a.lookup(raw, kind)
-	if !ok || (kind == "code" && (p.Get("redirect_uri") != t.Redirect || challenge(p.Get("code_verifier")) != t.Challenge)) ||
+	if !ok || t.Audience != expected || (kind == "code" && (p.Get("redirect_uri") != t.Redirect || challenge(p.Get("code_verifier")) != t.Challenge)) ||
 		(p.Get("scope") != "" && scopeOf(p.Get("scope")) != t.Scope) {
 		respond(w, 400, fields{"error": "invalid_grant"})
 		return
@@ -276,9 +312,15 @@ func registerTeacher(mux *http.ServeMux, s *exchange) {
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("Referrer-Policy", "no-referrer")
 			origin := r.Header.Get("Origin")
-			if r.Host != teacherHost || (origin != "" && origin != issuer && origin != "https://chatgpt.com") {
+			base := teacherIssuer(r.Host)
+			if base == "" || (origin != "" && origin != base && origin != "https://chatgpt.com") {
 				reason(r, "host_or_origin")
 				w.WriteHeader(403)
+				return
+			}
+			if base == standardIssuer && !teacherRoute443(r) {
+				reason(r, "route_not_exposed")
+				w.WriteHeader(404)
 				return
 			}
 			if !limiter.Allow() {
@@ -311,14 +353,20 @@ func registerTeacher(mux *http.ServeMux, s *exchange) {
 	scopes := []string{readScope, controlScope}
 	for _, path := range []string{discovery, "/.well-known/oauth-protected-resource"} {
 		guard("GET "+path, func(w http.ResponseWriter, r *http.Request) {
-			respond(w, 200, fields{"resource": resource, "authorization_servers": []string{issuer}, "scopes_supported": scopes, "bearer_methods_supported": []string{"header"}})
+			base := teacherIssuer(r.Host)
+			respond(w, 200, fields{"resource": base + "/teacher/mcp", "authorization_servers": []string{base}, "scopes_supported": scopes, "bearer_methods_supported": []string{"header"}})
 		})
 	}
 	guard("GET /.well-known/oauth-authorization-server", func(w http.ResponseWriter, r *http.Request) {
-		respond(w, 200, fields{"issuer": issuer, "authorization_endpoint": issuer + "/oauth/authorize", "token_endpoint": issuer + "/oauth/token",
-			"registration_endpoint": issuer + "/oauth/register", "authorization_response_iss_parameter_supported": true,
-			"response_types_supported": []string{"code"}, "grant_types_supported": []string{"authorization_code", "refresh_token"},
-			"token_endpoint_auth_methods_supported": []string{"none"}, "code_challenge_methods_supported": []string{"S256"}, "scopes_supported": scopes})
+		base := teacherIssuer(r.Host)
+		meta := fields{"issuer": base, "authorization_endpoint": issuer + "/oauth/authorize", "token_endpoint": base + "/oauth/token",
+			"authorization_response_iss_parameter_supported": true,
+			"response_types_supported":                       []string{"code"}, "grant_types_supported": []string{"authorization_code", "refresh_token"},
+			"token_endpoint_auth_methods_supported": []string{"none"}, "code_challenge_methods_supported": []string{"S256"}, "scopes_supported": scopes}
+		if base == issuer {
+			meta["registration_endpoint"] = issuer + "/oauth/register"
+		}
+		respond(w, 200, meta)
 	})
 	// One public ChatGPT client. No arbitrary redirect URLs or remote metadata fetches.
 	guard("POST /oauth/register", func(w http.ResponseWriter, r *http.Request) {
@@ -404,7 +452,7 @@ func registerTeacher(mux *http.ServeMux, s *exchange) {
 		p.event("pair_issued")
 		reason(r, "pair_issued")
 		a.latest[key] = p
-		raw = a.issue(ticket{grant: grant{req.DebugDay, p, &sessionHistory{issued: make(map[string]assignment), input: make(map[string][32]byte)}, key, tab, scope, a.now().Add(grantTTL)}, Kind: "pair", Retry: req.Retry}, pairTTL)
+		raw = a.issue(ticket{grant: grant{DebugDay: req.DebugDay, progress: p, History: &sessionHistory{issued: make(map[string]assignment), input: make(map[string][32]byte)}, Key: key, Tab: tab, Scope: scope, Until: a.now().Add(grantTTL)}, Kind: "pair", Retry: req.Retry}, pairTTL)
 		respond(w, 201, fields{"pair": raw, "expires_in": int(pairTTL.Seconds())})
 	}))
 	transport := teacherTransport(s)
@@ -412,6 +460,7 @@ func registerTeacher(mux *http.ServeMux, s *exchange) {
 		raw, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		a.Lock()
 		t, valid := a.lookup(raw, "access")
+		valid = valid && t.Audience == teacherIssuer(r.Host)+"/teacher/mcp"
 		if ok && valid {
 			t.progress.mark("mcp_received")
 			reason(r, "mcp_received")
@@ -419,7 +468,7 @@ func registerTeacher(mux *http.ServeMux, s *exchange) {
 		a.Unlock()
 		if !ok || !valid {
 			reason(r, "missing_or_invalid_bearer")
-			w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+issuer+discovery+`", scope="`+bothScopes+`"`)
+			w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+teacherIssuer(r.Host)+discovery+`", scope="`+bothScopes+`"`)
 			w.WriteHeader(401)
 			return
 		}
