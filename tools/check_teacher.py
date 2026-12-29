@@ -1,4 +1,5 @@
 """Exercise both callbacks on an isolated synthetic channel. Never follow the redirect."""
+import argparse
 import base64
 import hashlib
 import json
@@ -10,7 +11,8 @@ import urllib.request
 from result import NoRedirect
 
 BASE = "https://midi.xxxxxxxl.ru:8443"
-RESOURCE = BASE + "/teacher/mcp"
+SERVER = BASE
+RESOURCE = SERVER + "/teacher/mcp"
 CLIENT = "miditrainer-chatgpt"
 ACCESS = "/api/teacher-access"
 
@@ -28,7 +30,8 @@ def call(path, body=None, bearer=None, expected=200, form=False):
     elif body is not None:
         headers["Content-Type"] = "application/json"
         data = json.dumps(body).encode()
-    request = urllib.request.Request(BASE + path, data=data, headers=headers)
+    target = BASE if path == ACCESS or path == "/api/lesson-control" or path.startswith("/oauth/authorize") else SERVER
+    request = urllib.request.Request(target + path, data=data, headers=headers)
     try:
         response = urllib.request.build_opener(NoRedirect()).open(request, timeout=15)
     except urllib.error.HTTPError as error:
@@ -64,7 +67,7 @@ def check(callback):
         call("/oauth/authorize?" + urllib.parse.urlencode(params))
         location = call("/oauth/authorize", dict(params, pair=pair, accept="yes"), expected=303, form=True)
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(location).query)
-        require(location.partition("?")[0] == callback and query.get("iss") == [BASE]
+        require(location.partition("?")[0] == callback and query.get("iss") == [SERVER]
                 and query.get("state") == [params["state"]], "callback, issuer or state")
         token = call("/oauth/token", dict(common, code=query["code"][0], grant_type="authorization_code",
                                          code_verifier=verifier), form=True)
@@ -90,10 +93,15 @@ def check(callback):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--standard", action="store_true", help="Проверить серверные маршруты на 443")
+    if parser.parse_args().standard:
+        SERVER = "https://midi.xxxxxxxl.ru"
+        RESOURCE = SERVER + "/teacher/mcp"
     meta = call("/.well-known/oauth-authorization-server")
     protected = call("/.well-known/oauth-protected-resource/teacher/mcp")
-    require(meta["issuer"] == BASE and protected["authorization_servers"] == [BASE]
-            and protected["resource"] == RESOURCE and meta["token_endpoint"] == BASE + "/oauth/token"
+    require(meta["issuer"] == SERVER and protected["authorization_servers"] == [SERVER]
+            and protected["resource"] == RESOURCE and meta["token_endpoint"] == SERVER + "/oauth/token"
             and meta["authorization_endpoint"] == BASE + "/oauth/authorize", "metadata")
     for redirect in ("https://chatgpt.com/connector/oauth/ZGLgkkUgQ4fv",
                      "https://chatgpt.com/connector_platform_oauth_redirect"):

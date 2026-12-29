@@ -1,0 +1,45 @@
+# Import only inside the existing connector-only route, after Host and TLS checks.
+# Keep the separate anonymous /mcp branch and the final deny in place.
+@teacherMetadata {
+	method GET
+	expression `{http.request.orig_uri} in ["/.well-known/oauth-authorization-server", "/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/teacher/mcp"]`
+}
+@teacherToken {
+	method POST
+	expression `{http.request.orig_uri} == "/oauth/token"`
+}
+@teacherMCP {
+	method POST
+	expression `{http.request.orig_uri} == "/teacher/mcp"`
+	header_regexp teacherBearer Authorization "^Bearer [A-Za-z0-9_-]{43}$"
+}
+@teacherChallenge {
+	method POST
+	expression `{http.request.orig_uri} == "/teacher/mcp"`
+}
+route {
+	reverse_proxy @teacherMetadata 127.0.0.1:18080 {
+		header_up Host midi.xxxxxxxl.ru
+		header_up -Authorization
+		header_up -Cookie
+		header_up -X-Midi-Probe
+	}
+	reverse_proxy @teacherToken 127.0.0.1:18080 {
+		header_up Host midi.xxxxxxxl.ru
+		header_up -Authorization
+		header_up -Cookie
+		header_up -X-Midi-Probe
+	}
+	reverse_proxy @teacherMCP 127.0.0.1:18080 {
+		header_up Host midi.xxxxxxxl.ru
+		header_up Authorization {re.teacherBearer.0}
+		header_up -Cookie
+		header_up -X-Midi-Probe
+	}
+	reverse_proxy @teacherChallenge 127.0.0.1:18080 {
+		header_up Host midi.xxxxxxxl.ru
+		header_up -Authorization
+		header_up -Cookie
+		header_up -X-Midi-Probe
+	}
+}
