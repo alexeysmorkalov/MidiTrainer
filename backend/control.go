@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"reflect"
 	"strings"
 	"time"
 )
@@ -18,15 +19,20 @@ func teacherChannel(secret string) [32]byte {
 }
 
 type settings struct {
-	Task string `json:"task"`
-	BPM  int    `json:"bpm"`
+	Exercise *exercise `json:"exercise,omitempty"`
+	Task     string    `json:"task"`
+	BPM      int       `json:"bpm"`
 }
 
 func (s settings) valid() bool {
-	return (s.Task == "pulse" || s.Task == "transition") && s.BPM >= 40 && s.BPM <= 140
+	if s.Task == "custom" {
+		return s.Exercise.valid() && s.BPM >= 40 && s.BPM <= 140
+	}
+	return s.Exercise == nil && (s.Task == "pulse" || s.Task == "transition") && s.BPM >= 40 && s.BPM <= 140
 }
 
 type heartbeat struct {
+	Protocol int `json:"protocol,omitempty"`
 	settings
 	Tab     string `json:"tab"`
 	Source  string `json:"source"`
@@ -65,12 +71,12 @@ func (s *exchange) control(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(403)
 			return
 		}
-		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
 		dec.DisallowUnknownFields()
 		switch r.Method {
 		case "POST":
 			key = sha256.Sum256([]byte(token))
-			if dec.Decode(&update) != nil || !update.settings.valid() || !idPattern.MatchString(update.Tab) ||
+			if dec.Decode(&update) != nil || !update.settings.valid() || (update.Protocol != 0 && update.Protocol != 1) || (update.Task == "custom" && update.Protocol != 1) || !idPattern.MatchString(update.Tab) ||
 				(update.Ack != "" && !idPattern.MatchString(update.Ack)) ||
 				(update.Source != "screen" && update.Source != "midi" && update.Source != "waiting") {
 				w.WriteHeader(400)
@@ -130,14 +136,14 @@ func (s *exchange) syncStation(key [32]byte, method string, h heartbeat, a assig
 		}
 		st.Device = h
 		st.Seen = now
-		if cmd := st.Command; cmd != nil && cmd.State == "pending" && h.Ack == cmd.ID && h.settings == cmd.settings {
+		if cmd := st.Command; cmd != nil && cmd.State == "pending" && h.Ack == cmd.ID && reflect.DeepEqual(h.settings, cmd.settings) {
 			cmd.State = "applied"
 		}
 	case "PUT":
-		if !online || st.Device.Tab != a.Tab {
+		if !online || st.Device.Tab != a.Tab || (a.Task == "custom" && st.Device.Protocol != 1) {
 			return nil, 409
 		}
-		if st.Command == nil || st.Command.assignment != a {
+		if st.Command == nil || !reflect.DeepEqual(st.Command.assignment, a) {
 			if st.Command != nil && st.Command.State == "pending" {
 				return nil, 409
 			}
@@ -150,7 +156,11 @@ func (s *exchange) syncStation(key [32]byte, method string, h heartbeat, a assig
 			if len(st.recent) > 64 {
 				st.recent = st.recent[1:]
 			}
-			st.Command = &command{a, now.Add(45 * time.Second), "pending"}
+			ttl := 45 * time.Second
+			if st.Device.Protocol == 1 {
+				ttl = 90 * time.Second
+			}
+			st.Command = &command{a, now.Add(ttl), "pending"}
 		}
 	}
 	if method == "POST" {

@@ -11,16 +11,20 @@ import (
 	"time"
 )
 
-// Each beat records the timing of the correct attack, or null if missed.
+// Each expected onset records the timing of the correct attack, or null if missed.
 type lesson struct {
-	Source   string    `json:"source,omitempty"`
-	ID       string    `json:"id"`
-	Task     string    `json:"task"`
-	BPM      int       `json:"bpm"`
-	Offsets  []*int    `json:"offsetsMs"`
-	Extra    int       `json:"extra"`
-	Wrong    int       `json:"wrong"`
-	Received time.Time `json:"received"`
+	AssignmentID string    `json:"assignmentId,omitempty"`
+	ExerciseID   string    `json:"exerciseId,omitempty"`
+	Revision     int       `json:"revision,omitempty"`
+	Targets      []int     `json:"targets,omitempty"`
+	Source       string    `json:"source,omitempty"`
+	ID           string    `json:"id"`
+	Task         string    `json:"task"`
+	BPM          int       `json:"bpm"`
+	Offsets      []*int    `json:"offsetsMs"`
+	Extra        int       `json:"extra"`
+	Wrong        int       `json:"wrong"`
+	Received     time.Time `json:"received"`
 }
 type savedLesson struct {
 	key    [32]byte
@@ -34,8 +38,25 @@ func (l lesson) valid() bool {
 	if l.Source != "" && l.Source != "screen" && l.Source != "midi" {
 		return false
 	}
-	if !idPattern.MatchString(l.ID) || (l.Task != "transition" && l.Task != "pulse") ||
-		l.BPM < 40 || l.BPM > 140 || len(l.Offsets) != 12 || l.Extra < 0 || l.Extra > 1000 || l.Wrong < 0 || l.Wrong > l.Extra {
+	if l.AssignmentID != "" && !idPattern.MatchString(l.AssignmentID) {
+		return false
+	}
+	if l.Task == "custom" {
+		if !exerciseID.MatchString(l.ExerciseID) || l.Revision < 1 || l.Revision > 1000000 || len(l.Targets) == 0 || len(l.Targets) > 16 || len(l.Targets) != len(l.Offsets) {
+			return false
+		}
+		prev := -1
+		for _, beat := range l.Targets {
+			if beat <= prev || beat >= 16 {
+				return false
+			}
+			prev = beat
+		}
+	} else if (l.Task != "pulse" && l.Task != "transition") || len(l.Offsets) != 12 || l.Revision != 0 || l.ExerciseID != "" || l.Targets != nil {
+		return false
+	}
+	if !idPattern.MatchString(l.ID) ||
+		l.BPM < 40 || l.BPM > 140 || l.Extra < 0 || l.Extra > 1000 || l.Wrong < 0 || l.Wrong > l.Extra {
 		return false
 	}
 	for _, v := range l.Offsets {

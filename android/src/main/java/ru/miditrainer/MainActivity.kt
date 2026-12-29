@@ -22,7 +22,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlin.math.abs
+
 
 private val mint = Color(0xFF66E7C3)
 private val ink = Color(0xFF101722)
@@ -72,44 +72,37 @@ private fun LessonScreen(t: Trainer) {
         Column(Modifier.fillMaxWidth().background(panel,shape).padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                val score = config.score
                 val title = when {
-                    !t.running -> tasks.getValue(config.task)
+                    !t.running -> score.title
                     t.beat < 0 -> "Отсчёт · ${-t.beat}"
-                    config.chord(t.beat) -> "Аккорд C"
-                    else -> "До · C4"
+                    else -> score.at(t.beat).notes.joinToString(" + ",transform = ::noteName).ifEmpty { "Пауза" }
                 }
-                Text(title, Modifier.weight(1f), fontSize = 23.sp, fontWeight = FontWeight.Bold)
-                if (!t.running) TextButton(onClick = {
-                    t.configure(config.copy(task = if (config.task == "pulse") "transition" else "pulse"))
-                }) { Text("Сменить") }
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                repeat(2) { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        repeat(6) { col ->
-                            val i = row*6+col
-                            val err = t.result?.offsets?.get(i)
-                            val bg = when {
-                                t.running && t.beat == i -> mint
-                                t.result == null -> ink
-                                err == null -> Color(0xFF693947)
-                                abs(err) <= 80 -> Color(0xFF175946)
-                                else -> Color(0xFF704B21)
-                            }
-                            val label = when {
-                                t.result == null -> if (config.chord(i)) "C" else "C4"
-                                err == null -> "×"
-                                err > 0 -> "+$err"
-                                else -> "$err"
-                            }
-                            Box(Modifier.weight(1f).height(36.dp).background(bg,RoundedCornerShape(8.dp)),
-                                contentAlignment = Alignment.Center) {
-                                Text(label,color = if (bg == mint) ink else Color.White, fontWeight = FontWeight.Bold)
+                Column(Modifier.weight(1f)) {
+                    Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    Text((if (score.hand == "right") "Правая" else "Левая") +
+                        " рука" + (if (t.demo) " · образец" else ""), color = muted, fontSize = 13.sp)
+                }
+                if (!t.running) {
+                    var menu by remember { mutableStateOf(false) }
+                    Box {
+                        TextButton(onClick = { menu = true }) { Text("Сменить") }
+                        DropdownMenu(menu,{ menu = false }) {
+                            val options = tasks.keys.map { Setup(it,config.bpm) } +
+                                listOfNotNull(t.sample,t.received).distinct().map { Setup("custom",config.bpm,it) }
+                            options.forEach { option ->
+                                DropdownMenuItem(text = { Text(option.score.title) },onClick = {
+                                    if (option != config) t.configure(option)
+                                    menu = false
+                                })
                             }
                         }
                     }
+                    TextButton(onClick = { t.start(listen = true) }) { Text("Слушать") }
+                    if (t.midi.canSend) TextButton(onClick = { t.start(true,true) }) { Text("На Yamaha") }
                 }
             }
+            Staff(config.score, if (t.running) t.beat else null, t.result)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { t.configure(config.copy(bpm = config.bpm-1)) },
                     enabled = !t.running && config.bpm > 40) { Text("−",fontSize = 22.sp) }
@@ -121,6 +114,7 @@ private fun LessonScreen(t: Trainer) {
             }
             Text(when {
                 t.summary.isNotEmpty() -> t.summary
+                config.exercise != null -> "После четырёх щелчков играйте по нотам. На паузе пропустите удар."
                 config.task == "pulse" -> "После четырёх щелчков сыграйте 12 раз до (C4)."
                 else -> "8 раз C4, затем 4 аккорда C (до, ми, соль)."
             }, color = muted)
@@ -128,8 +122,13 @@ private fun LessonScreen(t: Trainer) {
         }
         if (!t.useMidi) {
             Keyboard(t)
-            Key(Modifier.fillMaxWidth().height(52.dp), "Аккорд C  ·  до + ми + соль",panel,mint) {
-                t.press(60,64,67)
+            val chords = config.score.steps.map { it.notes }.filter { it.size > 1 }.distinct()
+            if (chords.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                chords.forEach { notes ->
+                    Key(Modifier.width(220.dp).height(50.dp),notes.joinToString(" + ", transform = ::noteName),
+                        panel,mint) { t.press(*notes.toIntArray()) }
+                }
             }
         } else {
             Text("USB MIDI · ${t.midi.last.ifEmpty { "Сыграйте до (60)" }}",color = mint)
@@ -141,29 +140,32 @@ private fun LessonScreen(t: Trainer) {
 
 @Composable
 private fun Keyboard(t: Trainer) {
-    val notes = listOf(60,62,64,65,67,69,71,72)
+    val score = t.setup.score
+    val notes = listOf(0,2,4,5,7,9,11,12).map { score.base + it }
+    val active = if (t.running && t.beat < 0) emptyList() else score.at(if (t.running) t.beat else 0).notes
     val names = listOf("До","Ре","Ми","Фа","Соль","Ля","Си","До")
     BoxWithConstraints(Modifier.fillMaxWidth().height(130.dp)) {
         val width = maxWidth/8
         notes.forEachIndexed { i,n ->
             Key(Modifier.offset(x = width*i).width(width).fillMaxHeight().padding(1.dp),names[i],
-                if (n == 60) mint else Color(0xFFE7EEF7), ink) { t.press(n) }
+                if (n in active) mint else Color(0xFFE7EEF7), ink) { t.press(n) }
         }
         for (i in listOf(0,1,3,4,5)) {
             Key(Modifier.offset(x = width*(i+0.69f)).width(width*0.62f).height(74.dp),
-                "",Color(0xFF080D15), Color.White) { t.press(notes[i]+1) }
+                "",if (notes[i]+1 in active) mint else Color(0xFF080D15), Color.White) { t.press(notes[i]+1) }
         }
     }
 }
 
 @Composable
 private fun Key(mod: Modifier, name: String, bg: Color, fg: Color, press: () -> Unit) {
+    val trigger by rememberUpdatedState(press)
     var down by remember { mutableStateOf(false) }
     Box(mod.clip(RoundedCornerShape(7.dp)).background(if (down) Color(0xFFFFBC61) else bg)
         .pointerInput(Unit) {
             detectTapGestures(onPress = {
                 down = true
-                try { press(); tryAwaitRelease() } finally { down = false }
+                try { trigger(); tryAwaitRelease() } finally { down = false }
             })
         }.padding(bottom = 8.dp),contentAlignment = Alignment.BottomCenter) {
         Text(name,color = fg,fontWeight = FontWeight.Bold,fontSize = 13.sp)
@@ -202,7 +204,7 @@ private fun Settings(t: Trainer, usb: Boolean, dismiss: () -> Unit) {
                         Checkbox(checked = t.sending,onCheckedChange = { t.consent(it) })
                         Text("Отправлять сводки в облачный чат")
                     }
-                    Text("Только тип ввода, задание, темп, отклонения и ошибки. На сервере до 2 часов. Ноты остаются на устройстве.")
+                    Text("Только тип ввода, задание, темп, отклонения и ошибки. На сервере до 2 часов. Заданные ноты передаются при синхронизации, сыгранные остаются на устройстве.")
                     Text("Отключение удалит ссылку и неотправленные сводки с устройства.")
                     OutlinedButton(onClick = { t.unlink(); dismiss() }) { Text("Отключить канал") }
                 }

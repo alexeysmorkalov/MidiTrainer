@@ -32,14 +32,14 @@ func TestLessonControl(t *testing.T) {
 		}
 		return w.Body.String()
 	}
-	h := heartbeat{Tab: tab, Source: "midi", settings: settings{"pulse", 75}}
-	a := assignment{Tab: tab, ID: id, settings: settings{"transition", 90}}
+	h := heartbeat{Tab: tab, Source: "midi", settings: settings{Task: "pulse", BPM: 75}}
+	a := assignment{Tab: tab, ID: id, settings: settings{Task: "transition", BPM: 90}}
 	request("GET", "", nil, 401)
 	request("POST", tablet, h, 200)
 	request("GET", tablet, nil, 404)
 	request("PUT", tablet, a, 404)
 	request("GET", strings.Repeat("b", 64), nil, 404)
-	request("PUT", owner, assignment{Tab: tab, ID: id, settings: settings{"pulse", 250}}, 400)
+	request("PUT", owner, assignment{Tab: tab, ID: id, settings: settings{Task: "pulse", BPM: 250}}, 400)
 	request("PUT", owner, a, 200)
 	request("PUT", owner, a, 200)
 	h.Running = true
@@ -74,4 +74,23 @@ func TestLessonControl(t *testing.T) {
 	request("PUT", owner, a, 409)
 	now = now.Add(3 * time.Minute)
 	request("GET", owner, nil, 404)
+
+	h.Ack = ""
+	request("POST", tablet, h, 200)
+	a.Task = "custom"
+	a.Exercise = &exercise{"sample", 1, "До", "right", []step{{[]int{60}, 4}}}
+	request("PUT", owner, a, 409)
+	h.Protocol = 1
+	request("POST", tablet, h, 200)
+	request("PUT", owner, a, 200)
+	h.settings = a.settings
+	h.Ack = a.ID
+	h.Exercise.Revision = 2
+	if !strings.Contains(request("POST", tablet, h, 200), "pending") {
+		t.Fatal("wrong revision applied")
+	}
+	h.Exercise.Revision = 1
+	if !strings.Contains(request("POST", tablet, h, 200), "applied") {
+		t.Fatal("missing confirmation")
+	}
 }

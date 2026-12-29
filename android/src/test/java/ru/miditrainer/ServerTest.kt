@@ -44,5 +44,18 @@ class ServerTest {
         val list = JSONArray(teacher("lessons"))
         assertEquals(1,list.length())
         assertEquals(12,list.getJSONObject(0).getJSONArray("offsetsMs").getInt(0))
+        val exercise = JSONObject(java.io.File("../protocol/steps.json").readText())
+        val next = uid()
+        teacher("lesson-control",JSONObject().put("task","custom").put("bpm",65).put("tab",tab)
+            .put("id",next).put("exercise",exercise))
+        val custom = pendingOrder(report(order.setup,id),tab,id,0)!!
+        assertEquals(Exercise.parse(exercise),custom.setup.score)
+        assertEquals("applied",report(custom.setup,next).getJSONObject("command").getString("state"))
+        Thread.sleep(1100)
+        val summary = evaluate(custom.setup,emptyList()).payload(custom.setup,"screen",assignment=next)
+        assertEquals(201,api.post("lessons",key,summary).first)
+        val results = JSONArray(teacher("lessons"))
+        val item = (0 until results.length()).map { results.getJSONObject(it) }.single { it.optString("assignmentId")==next }
+        assertEquals("[0,1,2,4,5,6]",item.getJSONArray("targets").toString())
     }
 }

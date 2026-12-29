@@ -103,6 +103,26 @@ class UsbMidi(context: Context, private val lost: () -> Unit, private val hit: (
         }
     }
 
+    private val playing = mutableSetOf<Int>()
+
+    fun beginChord(notes: List<Int>): Boolean {
+        val port = toPiano ?: return false
+        silence()
+        return runCatching {
+            for (note in notes) {
+                playing.add(note)
+                port.send(byteArrayOf(0x90.toByte(),note.toByte(),56),0,3)
+            }
+        }.isSuccess
+    }
+
+    fun endChord() {
+        for (note in playing) {
+            runCatching { toPiano?.send(byteArrayOf(0x80.toByte(),note.toByte(),0),0,3) }
+        }
+        playing.clear()
+    }
+
     fun testNote() {
         val port = toPiano ?: return
         if (sounding) return
@@ -123,12 +143,13 @@ class UsbMidi(context: Context, private val lost: () -> Unit, private val hit: (
     fun close() {
         generation++
         selected = -1
+        endChord()
         silence()
         listOf(fromPiano, toPiano, device).forEach { runCatching { it?.close() } }
         fromPiano = null
         toPiano = null
         device = null
-        if (ready) lost()
+        if (ready || canSend) lost()
         ready = false
         canSend = false
         pedal = false

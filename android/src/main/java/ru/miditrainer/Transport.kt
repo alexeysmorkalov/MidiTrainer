@@ -26,5 +26,5 @@ class Transport(private val host: String = HOST) {
 }
 
 fun heartbeat(tab: String, ack: String, setup: Setup, running: Boolean, midi: Boolean) =
-    JSONObject().put("tab", tab).put("ack", ack).put("task", setup.task).put("bpm", setup.bpm)
+    JSONObject().put("protocol",1).put("exercise",setup.exercise?.json()).put("tab", tab).put("ack", ack).put("task", setup.task).put("bpm", setup.bpm)
         .put("running", running).put("source", if (midi) "midi" else "screen").toString()
