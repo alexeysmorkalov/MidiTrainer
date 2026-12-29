@@ -93,9 +93,20 @@ func TestVoiceSession(t *testing.T) {
 	auth := fields{"session_id": id}
 	call("get_lesson_status", fields{"session_id": "0042"}, false)
 	call("get_lesson_status", auth, true)
+	demoArgs := fields{"session_id": id, "request_id": "listen", "repeats": 3}
+	call("play_example", demoArgs, false) // old tablet
+	h.MaxDemoPlays = 8
+	beat()
+	call("start_exercise", demoArgs, false)
+	for _, n := range []int{-1, 0, 9} {
+		call("play_example", fields{"session_id": id, "request_id": "bad", "repeats": n}, false)
+	}
 	order := func(name, req string, running, demo bool) fields {
 		t.Helper()
 		args := fields{"session_id": id, "request_id": req}
+		if demo {
+			args["repeats"] = 3
+		}
 		if name == "set_exercise" {
 			args["bpm"] = 72
 		}
@@ -115,6 +126,7 @@ func TestVoiceSession(t *testing.T) {
 				h.Window = randomCommandID()
 				h.Running = running
 				h.Demo = demo
+				h.DemoPlays = c.Repeats
 				beat()
 				break
 			}
@@ -127,7 +139,15 @@ func TestVoiceSession(t *testing.T) {
 		return v
 	}
 	order("set_exercise", "assign", false, false)
-	order("play_example", "listen", true, true)
+	shown := order("play_example", "listen", true, true)
+	if shown["repeats"] != float64(3) || call("play_example", demoArgs, true)["command_id"] != shown["command_id"] {
+		t.Fatal("demo replay")
+	}
+	if call("get_lesson_status", auth, true)["demo_plays"] != float64(3) {
+		t.Fatal("demo count")
+	}
+	demoArgs["repeats"] = 2
+	call("play_example", demoArgs, false)
 	order("stop_exercise", "stop1", false, false)
 	run := order("start_exercise", "start1", true, false)
 	retry := call("start_exercise", fields{"session_id": id, "request_id": "start1"}, true)

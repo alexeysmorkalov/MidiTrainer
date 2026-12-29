@@ -31,14 +31,18 @@ func (s settings) valid() bool {
 	return s.Exercise == nil && (s.Task == "pulse" || s.Task == "transition") && s.BPM >= 40 && s.BPM <= 140
 }
 
+const maxDemoPlays = 8
+
 type heartbeat struct {
-	Voice    string `json:"voice,omitempty"`
-	Joined   bool   `json:"joined,omitempty"`
-	Window   string `json:"window,omitempty"`
-	Done     string `json:"done,omitempty"`
-	Sharing  bool   `json:"sharing,omitempty"`
-	Demo     bool   `json:"demo,omitempty"`
-	Protocol int    `json:"protocol,omitempty"`
+	MaxDemoPlays int    `json:"maxDemoPlays,omitempty"`
+	DemoPlays    int    `json:"demoPlays,omitempty"`
+	Voice        string `json:"voice,omitempty"`
+	Joined       bool   `json:"joined,omitempty"`
+	Window       string `json:"window,omitempty"`
+	Done         string `json:"done,omitempty"`
+	Sharing      bool   `json:"sharing,omitempty"`
+	Demo         bool   `json:"demo,omitempty"`
+	Protocol     int    `json:"protocol,omitempty"`
 	settings
 	Tab     string `json:"tab"`
 	Source  string `json:"source"`
@@ -46,14 +50,18 @@ type heartbeat struct {
 	Ack     string `json:"ack"`
 }
 type assignment struct {
-	Action string `json:"action,omitempty"`
-	Window string `json:"window,omitempty"`
+	Repeats int    `json:"repeats,omitempty"`
+	Action  string `json:"action,omitempty"`
+	Window  string `json:"window,omitempty"`
 	settings
 	Tab string `json:"tab"`
 	ID  string `json:"id"`
 }
 
 func (a assignment) validAction() bool {
+	if a.Repeats != 0 && (a.Action != "demo" || a.Repeats < 1 || a.Repeats > maxDemoPlays) {
+		return false
+	}
 	switch a.Action {
 	case "":
 		return a.Window == ""
@@ -174,6 +182,8 @@ func (s *exchange) syncWithVoice(key [32]byte, method string, h heartbeat, a ass
 		if cmd := st.Command; cmd != nil && cmd.State == "pending" {
 			same := reflect.DeepEqual(h.settings, cmd.settings)
 			switch {
+			case cmd.Repeats > 1 && h.MaxDemoPlays < cmd.Repeats:
+				cmd.State = "cancelled"
 			case st.pendingVoice != nil && st.pendingVoice != st.voice:
 				cmd.State = "cancelled"
 			case cmd.Action == "":
@@ -182,13 +192,16 @@ func (s *exchange) syncWithVoice(key [32]byte, method string, h heartbeat, a ass
 				} else if st.pendingVoice != nil && st.voiceWindow != h.Window {
 					cmd.State = "cancelled"
 				}
-			case h.Done == cmd.ID && same && h.Running == (cmd.Action != "stop") && h.Demo == (cmd.Action == "demo"):
+			case h.Done == cmd.ID && (cmd.Repeats <= 1 || h.DemoPlays == cmd.Repeats) && same && h.Running == (cmd.Action != "stop") && h.Demo == (cmd.Action == "demo"):
 				cmd.State = "applied"
 			case h.Window != cmd.Window:
 				cmd.State = "cancelled"
 			}
 		}
 	case "PUT":
+		if a.Repeats > 1 && st.Device.MaxDemoPlays < a.Repeats {
+			return nil, 409
+		}
 		if !online || st.Device.Tab != a.Tab || (a.Task == "custom" && st.Device.Protocol != 1) {
 			return nil, 409
 		}

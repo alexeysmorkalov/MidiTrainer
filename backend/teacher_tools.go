@@ -35,6 +35,7 @@ func (s *exchange) bound(g grant) (tabletStatus, error) {
 }
 
 type teacherInput struct {
+	Repeats  *int      `json:"repeats,omitempty" jsonschema:"Only play_example: total plays 1-8 with one count-in. Omit for one play."`
 	Request  string    `json:"request_id" jsonschema:"Unique label for this instruction. Reuse only on retry, e.g. run-12."`
 	BPM      int       `json:"bpm,omitempty" jsonschema:"40 to 140. Omit to keep tempo."`
 	Task     string    `json:"task,omitempty" jsonschema:"pulse or transition. Omit to keep exercise or supply exercise instead."`
@@ -75,6 +76,17 @@ func (s *exchange) dispatch(ctx context.Context, action string, in teacherInput)
 		return nil, err
 	}
 	a := assignment{settings: st.Device.settings, Tab: g.Tab, Action: action}
+	if in.Repeats != nil {
+		if action != "demo" || *in.Repeats < 1 || *in.Repeats > maxDemoPlays {
+			return nil, errors.New("Только для play_example допустимо от 1 до 8 проигрываний.")
+		}
+		if *in.Repeats > 1 {
+			if st.Device.MaxDemoPlays < *in.Repeats {
+				return nil, errors.New("Для повторов обновите MidiTrainer до версии 0.7 или новее.")
+			}
+			a.Repeats = *in.Repeats
+		}
+	}
 	if action != "" {
 		a.Window = st.Device.Window
 	}
@@ -124,6 +136,9 @@ func (s *exchange) dispatch(ctx context.Context, action string, in teacherInput)
 	tick := time.NewTicker(250 * time.Millisecond)
 	defer tick.Stop()
 	answer := fields{"command_id": a.ID, "state": "pending", "bpm": a.BPM, "task": a.Task}
+	if a.Repeats > 1 {
+		answer["repeats"] = a.Repeats
+	}
 	if action == "start" {
 		answer["attempt_id"] = a.ID
 	}
@@ -244,6 +259,10 @@ func (s *exchange) lessonStatus(g grant) (*mcp.CallToolResult, any, error) {
 	}
 	d := st.Device
 	out := fields{"online": st.Online, "running": d.Running, "demo": d.Demo, "remote": d.Window != "", "sharing": d.Sharing, "source": d.Source, "bpm": d.BPM, "task": d.Task, "exercise": d.Exercise, "control_scope": g.Scope == bothScopes}
+	out["max_demo_plays"] = max(1, d.MaxDemoPlays)
+	if d.Demo {
+		out["demo_plays"] = max(1, d.DemoPlays)
+	}
 	if st.Command != nil {
 		out["command_id"] = st.Command.ID
 		out["state"] = st.Command.State

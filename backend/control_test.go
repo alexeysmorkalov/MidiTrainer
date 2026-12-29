@@ -143,3 +143,26 @@ func TestRemoteCommands(t *testing.T) {
 		t.Fatal("unrecognized action accepted")
 	}
 }
+
+func TestRepeatSupport(t *testing.T) {
+	for _, supported := range []int{0, 8} {
+		s := newExchange()
+		var key [32]byte
+		h := heartbeat{Tab: randomCommandID(), Window: randomCommandID(), Protocol: 1, MaxDemoPlays: 8, settings: settings{Task: "pulse", BPM: 65}}
+		a := assignment{ID: randomCommandID(), Tab: h.Tab, Window: h.Window, settings: h.settings, Action: "demo", Repeats: 3}
+		s.syncStation(key, "POST", h, assignment{})
+		if _, code := s.syncStation(key, "PUT", heartbeat{}, a); code != 200 {
+			t.Fatal("submit")
+		}
+		h.MaxDemoPlays = supported
+		h.Running = true
+		h.Demo = true
+		h.Done = a.ID
+		h.DemoPlays = 1
+		h.Window = randomCommandID()
+		body, _ := s.syncStation(key, "POST", h, assignment{})
+		if !strings.Contains(string(body), "cancelled") {
+			t.Fatal("accepted incorrect playback count")
+		}
+	}
+}

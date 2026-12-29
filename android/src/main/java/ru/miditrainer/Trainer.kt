@@ -42,7 +42,7 @@ class Trainer(app: Application) : AndroidViewModel(app) {
             return "Остановлено преподавателем"
         }
         configure(order.setup,order.id)
-        start(listen = order.action == "demo",command = order.id)
+        start(listen = order.action == "demo",command = order.id, repeats = order.repeats)
         return "Запуск преподавателем"
     }
 
@@ -75,6 +75,10 @@ class Trainer(app: Application) : AndroidViewModel(app) {
     private var ready = false
     private var external = false
     var running by mutableStateOf(false)
+    var demoPlays by mutableIntStateOf(1)
+        private set
+    var demoPass by mutableIntStateOf(1)
+        private set
     var beat by mutableIntStateOf(-4)
     var summary by mutableStateOf(prefs.getString("summary","").orEmpty())
     var result by mutableStateOf<Result?>(null)
@@ -176,7 +180,7 @@ class Trainer(app: Application) : AndroidViewModel(app) {
                         val sentWindow = activeWindow()
                         val body = heartbeat(tab,ack,setup,running,useMidi,
                             sentWindow,done,sending && pending.size < 24,demo,
-                            sentVoice.request,sentVoice.connected)
+                            sentVoice.request,sentVoice.connected,demoPlays)
                         val (code,json) = withContext(Dispatchers.IO) { transport.post("lesson-control",key,body) }
                         if (key == token) {
                             online = code == 200
@@ -257,10 +261,13 @@ class Trainer(app: Application) : AndroidViewModel(app) {
         summary = reason
     }
 
-    fun start(listen: Boolean = false, yamaha: Boolean = false, command: String = "") {
+    fun start(listen: Boolean = false, yamaha: Boolean = false, command: String = "", repeats: Int = 1) {
+        if (repeats !in 1..MAX_PLAYS || (repeats > 1 && (!listen || yamaha))) return
         if (running || (useMidi && !midi.ready)) return
         if (yamaha && (!listen || !midi.canSend)) return
         window = uid()
+        demoPlays = repeats
+        demoPass = 1
         demo = listen
         external = yamaha
         val assignment = ack
@@ -271,21 +278,24 @@ class Trainer(app: Application) : AndroidViewModel(app) {
         beat = -4
         running = true
         val setup = current
+        val timeline = Playback(setup,repeats)
         val sound = ClickTrack(setup)
         track = sound
         playJob = viewModelScope.launch {
             try {
-                val samples = withContext(Dispatchers.Default) { renderAudio(setup, listen && !yamaha) }
+                val samples = withContext(Dispatchers.Default) { renderAudio(setup, listen && !yamaha, repeats) }
                 sound.play(samples)
                 ready = true
                 if (command.isNotEmpty()) done = command
                 var lastStep = -1
-                val deadline = SystemClock.elapsedRealtime() + (setup.period*(setup.score.beats+4)).toLong() + 2000
+                val deadline = SystemClock.elapsedRealtime() + timeline.durationMs.toLong() + 2000
                 while (true) {
                     val pos = sound.position() / setup.period
-                    if (pos >= setup.score.beats) break
+                    if (pos >= timeline.beats) break
                     check(SystemClock.elapsedRealtime() < deadline)
-                    beat = floor(pos).toInt().coerceIn(-4,setup.score.beats-1)
+                    val indexBeat = floor(pos).toInt().coerceAtLeast(-4)
+                    beat = timeline.localBeat(indexBeat)
+                    demoPass = timeline.pass(indexBeat)
                     if (yamaha && pos >= 0) {
                         val index = setup.score.starts.indexOfLast { it <= beat }
                         val step = setup.score.steps[index]

@@ -80,5 +80,24 @@ class ServerTest {
         assertTrue(stop.allowed(live,true))
         assertFalse(stop.allowed(live,false))
         assertEquals("applied",sync(uid(),false,stopId).getJSONObject("command").getString("state"))
+
+        val demoWindow = uid()
+        sync(demoWindow,false,stopId)
+        val demoId = uid()
+        teacher("lesson-control",request.put("action","demo").put("window",demoWindow)
+            .put("id",demoId).put("repeats",3))
+        val response = sync(demoWindow,false,stopId)
+        val demo = pendingOrder(response,tab,next,0)!!
+        assertEquals(3,demo.repeats)
+        assertTrue(demo.allowed(demoWindow,false))
+        for (bad in listOf(0,9,2.5,"3")) {
+            response.getJSONObject("command").put("repeats",bad)
+            assertNull(pendingOrder(response,tab,next,0))
+        }
+        val confirm = heartbeat(tab,demoId,custom.setup,true,false,uid(),demoId,true,true,demoPlays=3)
+        val applied = JSONObject(api.post("lesson-control",key,confirm).second)
+        assertEquals("applied",applied.getJSONObject("command").getString("state"))
+        assertNull(pendingOrder(applied,tab,demoId,0))
+        assertEquals(2,JSONArray(teacher("lessons")).length())
     }
 }
