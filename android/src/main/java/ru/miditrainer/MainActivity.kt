@@ -2,6 +2,9 @@ package ru.miditrainer
 
 import android.media.midi.MidiDeviceInfo
 import android.os.Bundle
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -176,22 +179,12 @@ private fun Key(mod: Modifier, name: String, bg: Color, fg: Color, press: () -> 
 private fun Settings(t: Trainer, usb: Boolean, dismiss: () -> Unit) {
     var raw by remember { mutableStateOf("") }
     var error by remember { mutableStateOf(false) }
-    val midi = t.midi
     AlertDialog(onDismissRequest = dismiss, title = { Text(if (usb) "USB MIDI" else "Связь с преподавателем") },
         confirmButton = { TextButton(onClick = dismiss) { Text("Закрыть") } },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (usb) {
-                    Text(midi.status)
-                    midi.devices.forEach { device ->
-                        OutlinedButton(onClick = { midi.open(device) }) {
-                            Text(device.properties.getString(MidiDeviceInfo.PROPERTY_NAME) ?: "USB №${device.id}")
-                        }
-                    }
-                    Text(midi.last.ifEmpty { "При открытом входе нажмите клавишу на Yamaha." })
-                    Button(enabled = midi.canSend,onClick = { midi.testNote() }) { Text("Отправить C4 на Yamaha") }
-                    Button(enabled = midi.ready,onClick = { t.useMidi = true; dismiss() }) { Text("Играть по MIDI") }
-                    TextButton(onClick = { midi.close(); dismiss() }) { Text("Отключить и вернуться к экрану") }
+                    MidiDiagnostics(t,dismiss)
                 } else if (!t.linked) {
                     Text("Вставьте личную ссылку занятия. Планшет будет принимать задания и сообщать темп, упражнение, тип ввода и состояние запуска при открытом приложении.")
                     OutlinedTextField(raw,{ raw = it; error = false },singleLine = true,
@@ -210,4 +203,47 @@ private fun Settings(t: Trainer, usb: Boolean, dismiss: () -> Unit) {
                 }
             }
         })
+}
+
+@Composable
+private fun MidiDiagnostics(t: Trainer, dismiss: () -> Unit) {
+    val midi = t.midi
+    val clipboard = LocalClipboardManager.current
+    var mode by remember { mutableStateOf(MidiMode.SEND) }
+    var copied by remember { mutableStateOf(false) }
+    Text(midi.status,color = mint)
+    if (midi.connecting) {
+        Button(onClick = { midi.close("Подключение отменено") }) { Text("Отменить подключение") }
+    } else if (midi.ready || midi.canSend) {
+        if (midi.canSend) Button(onClick = { midi.testNote() }) { Text("Отправить C4 на Yamaha") }
+        if (midi.ready) Button(onClick = { t.useMidi = true; dismiss() }) { Text("Играть по MIDI") }
+        if (midi.last.isNotEmpty()) Text(midi.last)
+        TextButton(onClick = { midi.close() }) { Text("Отключить MIDI") }
+    } else {
+        MidiMode.entries.forEach { option ->
+            Row(Modifier.fillMaxWidth().clickable { mode = option }.heightIn(min = 40.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                RadioButton(mode == option,null)
+                Text(option.label,Modifier.padding(start = 10.dp))
+            }
+        }
+        midi.devices.forEach { device ->
+            OutlinedButton(onClick = { midi.open(device,mode) }) {
+                Text("Открыть · " + (device.properties.getString(MidiDeviceInfo.PROPERTY_NAME) ?: "USB №${device.id}"))
+            }
+        }
+    }
+    if (midi.journal.isNotEmpty()) {
+        val scroll = rememberScrollState()
+        LaunchedEffect(midi.journal) {
+            scroll.scrollTo(scroll.maxValue)
+            copied = false
+        }
+        TextButton(onClick = {
+            clipboard.setText(AnnotatedString(midi.journal))
+            copied = true
+        }) { Text(if (copied) "Скопировано" else "Копировать журнал") }
+        Text(midi.journal,Modifier.fillMaxWidth().height(170.dp).background(ink).verticalScroll(scroll).padding(6.dp),
+            color = Color.White,fontSize = 12.sp,lineHeight = 16.sp,fontFamily = FontFamily.Monospace)
+    }
 }
