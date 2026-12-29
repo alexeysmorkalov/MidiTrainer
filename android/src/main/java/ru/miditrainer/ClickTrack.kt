@@ -20,3 +20,25 @@ class ClickTrack(private val setup: Setup) {
     fun position() = track!!.playbackHeadPosition * 1000.0 / rate - 4 * setup.period
     fun stop() { track?.release(); track = null }
 }
+
+// Short nonblocking writes keep Stop responsive while the system buffers audio.
+class BassTrack {
+    private val format = AudioFormat.CHANNEL_OUT_MONO
+    private val encoding = AudioFormat.ENCODING_PCM_16BIT
+    private val track = AudioTrack.Builder().setTransferMode(AudioTrack.MODE_STREAM)
+        .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build())
+        .setAudioFormat(AudioFormat.Builder().setSampleRate(RATE).setEncoding(encoding)
+            .setChannelMask(format).build())
+        .setBufferSizeInBytes(maxOf(RATE/3,AudioTrack.getMinBufferSize(RATE,format,encoding)))
+        .build()
+    fun head() = track.playbackHeadPosition.toLong() and 0xffffffffL
+    fun write(data: ShortArray, offset: Int, size: Int) =
+        track.write(data,offset,size,AudioTrack.WRITE_NON_BLOCKING)
+    fun play() = track.play()
+    fun release() {
+        try {
+            track.pause()
+            track.flush()
+        } finally { track.release() }
+    }
+}

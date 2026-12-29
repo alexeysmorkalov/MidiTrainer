@@ -78,7 +78,7 @@ func TestLessonControl(t *testing.T) {
 	h.Ack = ""
 	request("POST", tablet, h, 200)
 	a.Task = "custom"
-	a.Exercise = &exercise{"sample", 1, "До", "right", []step{{[]int{60}, 4}}}
+	a.Exercise = &exercise{"sample", 1, "До", "right", []step{{[]int{60}, 4}}, ""}
 	request("PUT", owner, a, 409)
 	h.Protocol = 1
 	request("POST", tablet, h, 200)

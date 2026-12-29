@@ -36,13 +36,18 @@ class Trainer(app: Application) : AndroidViewModel(app) {
 
     private fun control(order: Order): String {
         if (!order.allowed(activeWindow(),running)) return "Команда устарела"
+        if (order.action == "tempo") {
+            if (playMode != "bass" || order.setup.score != setup.score) return "Бас остановлен"
+            queueTempo(order.setup.bpm,order.id)
+            return "Темп со следующего такта"
+        }
         if (order.action == "stop") {
             stop("Остановлено преподавателем")
             done = order.id
             return "Остановлено преподавателем"
         }
         configure(order.setup,order.id)
-        start(listen = order.action == "demo",command = order.id, repeats = order.repeats)
+        start(listen = order.action == "demo",command = order.id, repeats = order.repeats, mode = order.mode)
         return "Запуск преподавателем"
     }
 
@@ -75,6 +80,10 @@ class Trainer(app: Application) : AndroidViewModel(app) {
     private var ready = false
     private var external = false
     var running by mutableStateOf(false)
+    var playMode by mutableStateOf("")
+        private set
+    var answering by mutableStateOf(false)
+        private set
     var demoPlays by mutableIntStateOf(1)
         private set
     var demoPass by mutableIntStateOf(1)
@@ -126,7 +135,57 @@ class Trainer(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private var bassQueue: BassQueue? = null
+    var pendingBpm by mutableIntStateOf(0)
+        private set
+    private fun queueTempo(bpm: Int, id: String = "") {
+        val queue = bassQueue ?: return
+        if (pendingBpm != 0 || (id.isNotEmpty() && done == id)) return
+        pendingBpm = bpm
+        val next = setup.copy(bpm=bpm)
+        viewModelScope.launch {
+            val audio = withContext(Dispatchers.Default) { BassAudio(next,id) }
+            if (queue === bassQueue) queue.pending = audio
+        }
+    }
+
+    private suspend fun playBass(initial: Setup, command: String) {
+        val queue = BassQueue(withContext(Dispatchers.Default) { BassAudio(initial,command) })
+        bassQueue = queue
+        val stream = BassTrack()
+        try {
+            queue.fill(0,stream::write)
+            stream.play()
+            var previous: BassAudio? = null
+            var lastHead = 0L
+            var lastProgress = SystemClock.elapsedRealtime()
+            while (currentCoroutineContext().isActive) {
+                val head = stream.head()
+                if (head != lastHead) {
+                    lastProgress = SystemClock.elapsedRealtime()
+                    lastHead = head
+                }
+                check(SystemClock.elapsedRealtime()-lastProgress < 3000)
+                val bar = queue.audible(head)
+                if (previous !== bar.audio && head > 0) {
+                    previous = bar.audio
+                    setup = bar.audio.setup
+                    pendingBpm = 0
+                    if (bar.audio.command.isNotEmpty()) done = bar.audio.command
+                    prefs.edit().putInt("bpm",setup.bpm).apply()
+                }
+                beat = bar.cursor(head)
+                queue.fill(head,stream::write)
+                delay(10)
+            }
+        } finally { stream.release() }
+    }
+
     fun tempo(bpm: Int) {
+        if (playMode == "bass" && bpm in 40..140) {
+            queueTempo(bpm)
+            return
+        }
         if (running || bpm !in 40..140) return
         val part = drill
         if (part == null) configure(setup.copy(bpm = bpm))
@@ -180,7 +239,7 @@ class Trainer(app: Application) : AndroidViewModel(app) {
                         val sentWindow = activeWindow()
                         val body = heartbeat(tab,ack,setup,running,useMidi,
                             sentWindow,done,sending && pending.size < 24,demo,
-                            sentVoice.request,sentVoice.connected,demoPlays)
+                            sentVoice.request,sentVoice.connected,demoPlays,playMode)
                         val (code,json) = withContext(Dispatchers.IO) { transport.post("lesson-control",key,body) }
                         if (key == token) {
                             online = code == 200
@@ -245,27 +304,35 @@ class Trainer(app: Application) : AndroidViewModel(app) {
     private fun record(a: Attack) {
         if (!running || !ready || demo || attacks.size >= 1000) return
         val at = (track?.position() ?: return) + a.ms - System.nanoTime()/1e6
-        if (at >= -0.5*current.period && at < (current.score.beats-0.5)*current.period) attacks.add(a.copy(ms=at))
+        if (at >= -0.5*current.unitMs && at < (current.score.beats-0.5)*current.unitMs) attacks.add(a.copy(ms=at))
     }
 
     fun stop(reason: String = "Попытка остановлена") {
         window = uid()
         playJob?.cancel()
+        bassQueue = null
+        pendingBpm = 0
         if (external) midi.endChord()
         ready = false
         external = false
         demo = false
+        playMode = ""
+        answering = false
         track?.stop()
         track = null
         running = false
         summary = reason
     }
 
-    fun start(listen: Boolean = false, yamaha: Boolean = false, command: String = "", repeats: Int = 1) {
+    fun start(listen: Boolean = false, yamaha: Boolean = false, command: String = "", repeats: Int = 1, mode: String = "") {
+        if (mode.isNotEmpty() && (!listen || yamaha)) return
+        if (mode=="bass" && (current.score.hand!="left" || drill!=null)) return
         if (repeats !in 1..MAX_PLAYS || (repeats > 1 && (!listen || yamaha))) return
         if (running || (useMidi && !midi.ready)) return
         if (yamaha && (!listen || !midi.canSend)) return
         window = uid()
+        playMode = mode
+        answering = false
         demoPlays = repeats
         demoPass = 1
         demo = listen
@@ -278,28 +345,34 @@ class Trainer(app: Application) : AndroidViewModel(app) {
         beat = -4
         running = true
         val setup = current
-        val timeline = Playback(setup,repeats)
+        val timeline = Playback(setup,repeats,mode == "echo")
         val sound = ClickTrack(setup)
         track = sound
         playJob = viewModelScope.launch {
             try {
-                val samples = withContext(Dispatchers.Default) { renderAudio(setup, listen && !yamaha, repeats) }
+                if (mode=="bass") {
+                    playBass(setup,command)
+                    return@launch
+                }
+                val samples = withContext(Dispatchers.Default) { renderAudio(setup, listen && !yamaha, repeats, timeline.echo) }
                 sound.play(samples)
                 ready = true
                 if (command.isNotEmpty()) done = command
                 var lastStep = -1
                 val deadline = SystemClock.elapsedRealtime() + timeline.durationMs.toLong() + 2000
                 while (true) {
-                    val pos = sound.position() / setup.period
+                    val ms = sound.position()
+                    val pos = ms / (if (ms < 0) setup.period else setup.unitMs)
                     if (pos >= timeline.beats) break
                     check(SystemClock.elapsedRealtime() < deadline)
                     val indexBeat = floor(pos).toInt().coerceAtLeast(-4)
                     beat = timeline.localBeat(indexBeat)
                     demoPass = timeline.pass(indexBeat)
+                    answering = timeline.answering(indexBeat)
                     if (yamaha && pos >= 0) {
                         val index = setup.score.starts.indexOfLast { it <= beat }
                         val step = setup.score.steps[index]
-                        val off = setup.score.starts[index] + 0.9*step.beats
+                        val off = setup.score.starts[index] + 0.9*setup.score.length(index)
                         if (index != lastStep) {
                             midi.endChord()
                             if (pos < off && !midi.beginChord(step.notes)) {

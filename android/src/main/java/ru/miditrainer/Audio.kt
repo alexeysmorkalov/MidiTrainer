@@ -6,20 +6,23 @@ import kotlin.math.*
 const val RATE = 24000
 const val MAX_PLAYS = 8
 
-class Playback(val setup: Setup, val plays: Int) {
+class Playback(val setup: Setup, val plays: Int, val echo: Boolean = false) {
     init { require(plays in 1..MAX_PLAYS) }
-    val beats = setup.score.beats * plays
-    val durationMs = (beats + 4) * setup.period
+    val passes = plays * if (echo) 2 else 1
+    val beats = setup.score.beats * passes
+    fun answering(index: Int) = echo && index >= 0 && (index/setup.score.beats)%2 == 1
+    val quarters = beats/setup.score.division
+    val durationMs = (quarters + 4) * setup.period
     fun localBeat(index: Int) = if (index < 0) index else index % setup.score.beats
-    fun pass(index: Int) = 1 + index.coerceAtLeast(0) / setup.score.beats
+    fun pass(index: Int) = 1 + index.coerceAtLeast(0) / setup.score.beats / (if (echo) 2 else 1)
 }
 
-fun renderAudio(setup: Setup, demo: Boolean, plays: Int = 1): ShortArray {
-    require(demo || plays == 1)
-    val timeline = Playback(setup, plays)
+fun renderAudio(setup: Setup, demo: Boolean, plays: Int = 1, echo: Boolean = false): ShortArray {
+    require(demo || (plays == 1 && !echo))
+    val timeline = Playback(setup, plays, echo)
     val frames = setup.period * RATE / 1000
-    val samples = ShortArray(ceil((timeline.beats+4) * frames).toInt() + RATE/3)
-    repeat(timeline.beats+4) { i ->
+    val samples = ShortArray(ceil((timeline.quarters+4) * frames).toInt() + RATE/3)
+    repeat(timeline.quarters+4) { i ->
         val start = (frames * i).roundToInt()
         val hz = if (i % 4 == 0) 1350 else 850
         val level = if (demo && i >= 4) 3600 else 12000
@@ -30,9 +33,9 @@ fun renderAudio(setup: Setup, demo: Boolean, plays: Int = 1): ShortArray {
     if (demo) setup.score.steps.forEachIndexed { i, step ->
         // Round each absolute onset separately, even at fractional frames per beat.
         val starts = IntArray(plays) { pass ->
-            (frames * (4 + pass * setup.score.beats + setup.score.starts[i])).roundToInt()
+            (frames * (4 + pass * (if (echo) 2 else 1) * setup.score.quarters + setup.score.starts[i].toDouble()/setup.score.division)).roundToInt()
         }
-        val length = (frames * step.beats * 0.9).toInt()
+        val length = (frames * setup.score.length(i) / setup.score.division * 0.9).toInt()
         for (note in step.notes) {
             val phase = 2 * PI * 440 * 2.0.pow((note-69)/12.0) / RATE
             val gain = 9000.0 / sqrt(step.notes.size.toDouble())

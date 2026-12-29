@@ -27,10 +27,11 @@ class Transport(private val host: String = HOST) {
 
 fun heartbeat(tab: String, ack: String, setup: Setup, running: Boolean, midi: Boolean,
               window: String = "", done: String = "", sharing: Boolean = false, demo: Boolean = false,
-              voice: String = "", joined: Boolean = false, demoPlays: Int = 1) =
+              voice: String = "", joined: Boolean = false, demoPlays: Int = 1, mode: String = "") =
     JSONObject().put("protocol",1).put("exercise",setup.exercise?.json()).put("tab", tab).put("ack", ack).put("task", setup.task).put("bpm", setup.bpm)
         .apply {
-            put("maxDemoPlays", MAX_PLAYS)
+            put("maxDemoPlays", MAX_PLAYS).put("lessonModes",true)
+            if (demo && mode.isNotEmpty()) put("mode",mode)
             if (demo) put("demoPlays",demoPlays)
             if (voice.isNotEmpty()) put("voice",voice).put("joined",joined)
             if (window.isNotEmpty()) put("window",window).put("sharing",sharing).put("demo",demo)

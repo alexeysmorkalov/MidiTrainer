@@ -6,15 +6,18 @@ import kotlin.math.abs
 data class Drill(val bar: Int, val setup: Setup)
 
 fun Setup.drill(bar: Int): Drill {
-    require(bar in 0 until score.beats / 4)
-    val steps = score.steps.filterIndexed { i,_ -> score.starts[i]/4 == bar }
+    require(bar in 0 until score.quarters / 4)
+    val steps = score.steps.filterIndexed { i,_ -> score.starts[i]/score.barUnits == bar }
     require(steps.any { it.notes.isNotEmpty() })
     val fragment = score.copy(title = "Такт ${bar+1}",steps = steps)
     return Drill(bar,Setup("custom",(bpm-10).coerceAtLeast(40),fragment))
 }
 
 data class Correction(val beat: Int, val text: String) {
-    fun label(firstBar: Int) = "Такт ${firstBar+beat/4+1}, доля ${beat%4+1} · $text"
+    fun label(firstBar: Int, division: Int = 1): String {
+        val part = if (division == 1) "" else " · часть ${beat%division+1}/$division"
+        return "Такт ${firstBar+beat/division/4+1}, доля ${beat/division%4+1}$part · $text"
+    }
 }
 
 private fun List<Int>.names() = joinToString(" + ") { "${noteName(it)}${it/12-1}" }
@@ -40,7 +43,7 @@ fun Result.correction(score: Exercise): Correction? {
     val ms = offsets[i] ?: return null
     if (abs(ms) <= 80) return null
     val direction = if (ms < 0) "раньше" else "позже"
-    return Correction(score.targets[i],"На ${abs(ms)} мс $direction щелчка.")
+    return Correction(score.targets[i],"На ${abs(ms)} мс $direction нужного момента.")
 }
 
 fun Result.inTime() = offsets.count { it != null && abs(it) <= 80 }

@@ -56,15 +56,23 @@ fun Staff(score: Exercise, beat: Int?, result: Result?) = key(score) {
                 val altered = mutableSetOf<Int>()
                 score.steps.forEachIndexed { i,step ->
                     val start = score.starts[i]
-                    if (start%4 == 0) {
+                    if (start%score.barUnits == 0) {
                         altered.clear()
                         val bar = 8*gap+start*unit
                         line(bar,bottom,bar,bottom-4*gap)
                     }
                     val x = 8*gap+(start+0.5f)*unit
-                    val color = if (beat != null && beat in start until start+step.beats) mint else white
+                    val color = if (beat != null && beat in start until start+score.length(i)) mint else white
+                    if (score.division == 3 && start%3 == 0) {
+                        p.typeface = null
+                        p.textSize = gap
+                        p.color = mint
+                        p.textAlign = Paint.Align.CENTER
+                        canvas.drawText("3",x+unit, gap,p)
+                    }
+                    val eighth = score.division > 1 && score.length(i)==1
                     if (step.notes.isEmpty()) {
-                        symbol(when(step.beats) { 1 -> '\ue4e5'; 2 -> '\ue4e4'; else -> '\ue4e3' },
+                        symbol(if (eighth) '\ue4e6' else when(step.beats) { 1 -> '\ue4e5'; 2 -> '\ue4e4'; else -> '\ue4e3' },
                             x-gap/2,bottom-(if (step.beats == 4) 3 else 2)*gap,color)
                     } else {
                         val degrees = step.notes.map {
@@ -75,6 +83,8 @@ fun Staff(score: Exercise, beat: Int?, result: Result?) = key(score) {
                         val low = bottom-degrees.first()*gap/2
                         val stem = x+(if (up) 0.55f else -0.55f)*gap
                         if (step.beats != 4) line(stem,if (up) low else top,stem,
+                            if (up) top-3.5f*gap else low+3.5f*gap,color)
+                        if (eighth) symbol(if (up) '\ue240' else '\ue241',stem,
                             if (up) top-3.5f*gap else low+3.5f*gap,color)
                         var shifted = false
                         step.notes.forEachIndexed { j,n ->

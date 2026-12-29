@@ -34,6 +34,8 @@ func (s settings) valid() bool {
 const maxDemoPlays = 8
 
 type heartbeat struct {
+	LessonModes  bool   `json:"lessonModes,omitempty"`
+	Mode         string `json:"mode,omitempty"`
 	MaxDemoPlays int    `json:"maxDemoPlays,omitempty"`
 	DemoPlays    int    `json:"demoPlays,omitempty"`
 	Voice        string `json:"voice,omitempty"`
@@ -50,6 +52,7 @@ type heartbeat struct {
 	Ack     string `json:"ack"`
 }
 type assignment struct {
+	Mode    string `json:"mode,omitempty"`
 	Repeats int    `json:"repeats,omitempty"`
 	Action  string `json:"action,omitempty"`
 	Window  string `json:"window,omitempty"`
@@ -58,7 +61,20 @@ type assignment struct {
 	ID  string `json:"id"`
 }
 
+func (a assignment) needsModes() bool {
+	return a.Mode != "" || (a.Exercise != nil && a.Exercise.Rhythm != "")
+}
+
 func (a assignment) validAction() bool {
+	if a.Action == "tempo" {
+		return a.Mode == "bass" && a.Repeats == 0 && idPattern.MatchString(a.Window) && a.Exercise != nil && a.Exercise.Hand == "left"
+	}
+	if a.Mode == "bass" && (a.Repeats != 0 || a.Exercise == nil || a.Exercise.Hand != "left") {
+		return false
+	}
+	if a.Mode != "" && (a.Action != "demo" || (a.Mode != "echo" && a.Mode != "bass")) {
+		return false
+	}
 	if a.Repeats != 0 && (a.Action != "demo" || a.Repeats < 1 || a.Repeats > maxDemoPlays) {
 		return false
 	}
@@ -182,6 +198,8 @@ func (s *exchange) syncWithVoice(key [32]byte, method string, h heartbeat, a ass
 		if cmd := st.Command; cmd != nil && cmd.State == "pending" {
 			same := reflect.DeepEqual(h.settings, cmd.settings)
 			switch {
+			case cmd.needsModes() && !h.LessonModes:
+				cmd.State = "cancelled"
 			case cmd.Repeats > 1 && h.MaxDemoPlays < cmd.Repeats:
 				cmd.State = "cancelled"
 			case st.pendingVoice != nil && st.pendingVoice != st.voice:
@@ -192,13 +210,16 @@ func (s *exchange) syncWithVoice(key [32]byte, method string, h heartbeat, a ass
 				} else if st.pendingVoice != nil && st.voiceWindow != h.Window {
 					cmd.State = "cancelled"
 				}
-			case h.Done == cmd.ID && (cmd.Repeats <= 1 || h.DemoPlays == cmd.Repeats) && same && h.Running == (cmd.Action != "stop") && h.Demo == (cmd.Action == "demo"):
+			case h.Done == cmd.ID && cmd.Mode == h.Mode && (cmd.Repeats <= 1 || h.DemoPlays == cmd.Repeats) && (same || (cmd.Action == "stop" && reflect.DeepEqual(h.Exercise, cmd.Exercise) && h.Task == cmd.Task)) && h.Running == (cmd.Action != "stop") && h.Demo == (cmd.Action == "demo" || cmd.Action == "tempo"):
 				cmd.State = "applied"
 			case h.Window != cmd.Window:
 				cmd.State = "cancelled"
 			}
 		}
 	case "PUT":
+		if a.needsModes() && !st.Device.LessonModes {
+			return nil, 409
+		}
 		if a.Repeats > 1 && st.Device.MaxDemoPlays < a.Repeats {
 			return nil, 409
 		}
@@ -207,10 +228,12 @@ func (s *exchange) syncWithVoice(key [32]byte, method string, h heartbeat, a ass
 		}
 		if st.Command == nil || !reflect.DeepEqual(st.Command.assignment, a) {
 			if a.Action != "" && (st.Device.Window != a.Window || st.Device.Protocol != 1 ||
-				st.Device.Running != (a.Action == "stop") || (a.Action == "stop" && !reflect.DeepEqual(st.Device.settings, a.settings))) {
+				st.Device.Running != (a.Action == "stop" || a.Action == "tempo") ||
+				(a.Action == "tempo" && (st.Device.Mode != "bass" || !reflect.DeepEqual(st.Device.Exercise, a.Exercise))) ||
+				(a.Action == "stop" && !reflect.DeepEqual(st.Device.Exercise, a.Exercise))) {
 				return nil, 409
 			}
-			if st.Command != nil && st.Command.State == "pending" {
+			if st.Command != nil && st.Command.State == "pending" && !(a.Action == "stop" && st.Command.Action == "tempo") {
 				return nil, 409
 			}
 			for _, id := range st.recent {
@@ -234,6 +257,9 @@ func (s *exchange) syncWithVoice(key [32]byte, method string, h heartbeat, a ass
 				st.pendingVoice = st.voice
 				st.voiceWindow = st.Device.Window
 				ttl = 10 * time.Second
+			}
+			if a.Action == "tempo" {
+				ttl = 15 * time.Second
 			}
 			st.Command = &command{a, now.Add(ttl), "pending"}
 		}

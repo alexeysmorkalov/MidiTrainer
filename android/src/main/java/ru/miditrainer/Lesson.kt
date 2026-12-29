@@ -18,6 +18,7 @@ data class Setup(val task: String = "pulse", val bpm: Int = 60, val exercise: Ex
         require(if (exercise == null) task in tasks else task == "custom")
     }
     val period get() = 60000.0 / bpm
+    val unitMs get() = period / score.division
     val score = exercise ?: Exercise(task,1,tasks.getValue(task),"right",List(12) {
         Step(if (task == "transition" && it >= 8) listOf(60,64,67) else listOf(60))
     })
@@ -46,6 +47,7 @@ data class Result(val offsets: List<Int?>, val extra: Int, val wrong: Int, val m
         .put("extra", extra).put("wrong", wrong).apply {
             if (assignment.isNotEmpty()) put("assignmentId",assignment)
             setup.exercise?.let {
+                if (it.rhythm.isNotEmpty()) put("rhythm",it.rhythm)
                 put("exerciseId",it.id).put("revision",it.revision).put("targets",JSONArray(it.targets))
             }
         }.toString()
@@ -54,7 +56,7 @@ data class Result(val offsets: List<Int?>, val extra: Int, val wrong: Int, val m
 fun evaluate(setup: Setup, attacks: List<Attack>): Result {
     val score = setup.score
     val offsets = MutableList<Int?>(score.targets.size) { null }
-    val period = setup.period
+    val period = setup.unitMs
     val groups = mutableListOf<MutableList<Attack>>()
     for (a in attacks.sortedBy { it.ms }) {
         val beat = (a.ms / period).roundToInt()
@@ -85,10 +87,10 @@ fun evaluate(setup: Setup, attacks: List<Attack>): Result {
     return Result(offsets, groups.size - offsets.count { it != null }, wrong, mistake)
 }
 
-data class Order(val id: String, val setup: Setup, val action: String = "", val window: String = "", val repeats: Int = 1) {
+data class Order(val id: String, val setup: Setup, val action: String = "", val window: String = "", val repeats: Int = 1, val mode: String = "") {
     fun allowed(currentWindow: String, running: Boolean): Boolean =
-        action in listOf("start","demo","stop") && window.isNotEmpty() &&
-            window == currentWindow && running == (action == "stop")
+        action in listOf("start","demo","stop","tempo") && window.isNotEmpty() &&
+            window == currentWindow && running == (action == "stop" || action == "tempo")
 }
 fun pendingOrder(response: JSONObject, tab: String, ack: String, elapsed: Long): Order? {
     val cmd = response.optJSONObject("command") ?: return null
@@ -97,6 +99,8 @@ fun pendingOrder(response: JSONObject, tab: String, ack: String, elapsed: Long):
     if (remaining <= elapsed) return null
     val repeats = if (cmd.has("repeats")) cmd.opt("repeats") as? Int ?: return null else 1
     if (repeats !in 1..MAX_PLAYS || (repeats > 1 && cmd.optString("action") != "demo")) return null
+    val mode = cmd.optString("mode")
+    if (mode.isNotEmpty() && (mode !in listOf("echo","bass") || cmd.optString("action") !in listOf("demo","tempo"))) return null
     return Order(cmd.getString("id"), Setup(cmd.getString("task"), cmd.getInt("bpm"),
-        cmd.optJSONObject("exercise")?.let { Exercise.parse(it) }),cmd.optString("action"),cmd.optString("window"),repeats)
+        cmd.optJSONObject("exercise")?.let { Exercise.parse(it) }),cmd.optString("action"),cmd.optString("window"),repeats,mode)
 }

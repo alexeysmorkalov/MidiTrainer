@@ -101,14 +101,19 @@ func TestVoiceSession(t *testing.T) {
 	for _, n := range []int{-1, 0, 9} {
 		call("play_example", fields{"session_id": id, "request_id": "bad", "repeats": n}, false)
 	}
-	order := func(name, req string, running, demo bool) fields {
+	order := func(name, req string, running, demo bool, options ...fields) fields {
 		t.Helper()
 		args := fields{"session_id": id, "request_id": req}
-		if demo {
+		if demo && len(options) == 0 {
 			args["repeats"] = 3
 		}
 		if name == "set_exercise" {
 			args["bpm"] = 72
+		}
+		for _, opt := range options {
+			for k, v := range opt {
+				args[k] = v
+			}
 		}
 		ch := make(chan answer, 1)
 		go func() { ch <- rpc("tools/call", name, args) }()
@@ -123,7 +128,10 @@ func TestVoiceSession(t *testing.T) {
 				} else {
 					h.Done = c.ID
 				}
-				h.Window = randomCommandID()
+				if c.Action != "tempo" {
+					h.Window = randomCommandID()
+				}
+				h.Mode = c.Mode
 				h.Running = running
 				h.Demo = demo
 				h.DemoPlays = c.Repeats
@@ -156,6 +164,29 @@ func TestVoiceSession(t *testing.T) {
 	}
 	order("stop_exercise", "stop2", false, false)
 	call("get_result", fields{"session_id": id, "attempt_id": run["attempt_id"]}, true)
+	bass := exercise{ID: "bass", Title: "Бас", Revision: 1, Hand: "left", Rhythm: "shuffle"}
+	for i := 0; i < 8; i++ {
+		bass.Steps = append(bass.Steps, step{[]int{48}, 1})
+	}
+	call("play_example", fields{"session_id": id, "request_id": "old", "mode": "echo"}, false)
+	call("set_exercise", fields{"session_id": id, "request_id": "old-grid", "exercise": bass}, false)
+	h.LessonModes = true
+	beat()
+	call("play_example", fields{"session_id": id, "request_id": "right", "mode": "bass"}, false)
+	e := order("play_example", "echo", true, true, fields{"mode": "echo", "exercise": bass})
+	if e["repeats"] != float64(3) || h.Mode != "echo" {
+		t.Fatal("echo")
+	}
+	order("stop_exercise", "stop-echo", false, false)
+	order("play_example", "bass", true, true, fields{"mode": "bass"})
+	if h.Mode != "bass" {
+		t.Fatal("bass")
+	}
+	order("set_exercise", "tempo", true, true, fields{"bpm": 54})
+	if h.BPM != 54 || h.Mode != "bass" {
+		t.Fatal("tempo")
+	}
+	order("stop_exercise", "stop-bass", false, false)
 	h.Window = ""
 	beat()
 	call("get_lesson_status", auth, false)
