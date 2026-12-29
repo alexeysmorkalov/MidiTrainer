@@ -12,11 +12,12 @@ import (
 )
 
 func TestTeacherOAuth(t *testing.T) {
-	t.Run("lesson", func(t *testing.T) { checkTeacherOAuth(t, false) })
-	t.Run("pairing", func(t *testing.T) { checkTeacherOAuth(t, true) })
+	t.Run("lesson", func(t *testing.T) { checkTeacherOAuth(t, false, false) })
+	t.Run("pairing", func(t *testing.T) { checkTeacherOAuth(t, true, false) })
+	t.Run("day", func(t *testing.T) { checkTeacherOAuth(t, true, true) })
 }
 
-func checkTeacherOAuth(t *testing.T, pairing bool) {
+func checkTeacherOAuth(t *testing.T, pairing, day bool) {
 	s := newExchange()
 	now := time.Now()
 	s.now = func() time.Time { return now }
@@ -74,7 +75,14 @@ func checkTeacherOAuth(t *testing.T, pairing bool) {
 	}
 	stage(owner, "unknown")
 	authorize := func(scope string) fields {
-		pair := obj(send("POST", "/api/teacher-access", owner, `{"action":"pair","retry":`+fmt.Sprint(pairing)+`,"scope":"`+scope+`"}`, 201))["pair"].(string)
+		issued := obj(send("POST", "/api/teacher-access", owner, `{"action":"pair","debug_day":`+fmt.Sprint(day)+`,"retry":`+fmt.Sprint(pairing)+`,"scope":"`+scope+`"}`, 201))
+		pair := issued["pair"].(string)
+		if day {
+			if issued["expires_in"] != float64(86400) {
+				t.Fatal("pair TTL")
+			}
+			now = now.Add(23 * time.Hour)
+		}
 		stage(owner, "pair_issued")
 		stage(strings.Repeat("b", 64), "unknown")
 		v := randomID()
@@ -137,6 +145,9 @@ func checkTeacherOAuth(t *testing.T, pairing bool) {
 		resp := obj(send("POST", "/oauth/token", "", f.Encode(), 200))
 		send("POST", "/oauth/token", "", f.Encode(), 400)
 		stage(owner, "token_issued")
+		if day && resp["expires_in"] != float64(86400) {
+			t.Fatal("token TTL")
+		}
 		if pairing {
 			send("POST", "/oauth/authorize", "", p.Encode(), 400)
 		}
@@ -149,6 +160,13 @@ func checkTeacherOAuth(t *testing.T, pairing bool) {
 	list := rpc(read, "tools/list", "{}")
 	if pairing {
 		stage(owner, "mcp_received")
+		if day {
+			now = now.Add(24*time.Hour - time.Second)
+			rpc(read, "tools/list", "{}")
+			now = now.Add(time.Second)
+			send("POST", "/teacher/mcp", read, "{}", 401)
+			return
+		}
 		now = now.Add(15 * time.Minute)
 		stage(owner, "unknown")
 		s.syncStation(key, "POST", h, assignment{})

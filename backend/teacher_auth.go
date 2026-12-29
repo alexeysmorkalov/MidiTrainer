@@ -39,6 +39,7 @@ type progress struct {
 	expires time.Time
 }
 type grant struct {
+	DebugDay   bool
 	progress   *progress
 	History    *sessionHistory
 	Key        [32]byte
@@ -98,7 +99,7 @@ func scopeOf(raw string) string {
 var consent = template.Must(template.New("consent").Parse(`<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="referrer" content="strict-origin"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MidiTrainer · доступ</title>
 <h1>Подключить ChatGPT к уроку?</h1>
 <p>ChatGPT сможет читать состояние урока и получать результаты дистанционных попыток.{{if .Control}} Также сможет назначать задания, включать образец, запускать и останавливать упражнение.{{end}}</p>
-<p>Доступ на 12 часов с момента выдачи кода или до перезапуска сервера. Для отмены закройте страницу.</p>
+<p>Доступ до 12 часов с выдачи кода, для отладочного кода до 24 часов с подключения или до перезапуска сервера. Для отмены закройте страницу.</p>
 <form method="post" action="/oauth/authorize">{{range $k,$v := .Params}}<input type="hidden" name="{{$k}}" value="{{$v}}">{{end}}
 <label>Код привязки владельца урока <input name="pair" type="password" required autocomplete="off"></label>
 <p>Вводите код только на этой странице. Не отправляйте его в чат.</p><button name="accept" value="yes">Разрешить доступ</button></form></html>`))
@@ -210,6 +211,13 @@ func (a *teacherAuth) token(w http.ResponseWriter, r *http.Request) {
 	}
 	delete(a.entries, digest(raw))
 	ttl := min(15*time.Minute, t.Until.Sub(a.now()))
+	if t.DebugDay {
+		now := a.now()
+		if kind == "code" {
+			t.Until = now.Add(24 * time.Hour)
+		}
+		ttl = t.Until.Sub(now)
+	}
 	if kind == "refresh" {
 		maps.DeleteFunc(a.entries, func(_ [32]byte, other ticket) bool { return other.Kind == "access" && other.History == t.History })
 	}
@@ -296,6 +304,7 @@ func registerTeacher(mux *http.ServeMux, s *exchange) {
 		var req struct {
 			Action, Scope string
 			Retry         bool
+			DebugDay      bool `json:"debug_day"`
 		}
 		if json.NewDecoder(r.Body).Decode(&req) != nil {
 			invalid(w)
@@ -337,10 +346,14 @@ func registerTeacher(mux *http.ServeMux, s *exchange) {
 			w.WriteHeader(429)
 			return
 		}
-		p := &progress{stage: "pair_issued", expires: a.now().Add(15 * time.Minute)}
+		pairTTL, grantTTL, progressTTL := 10*time.Minute, 12*time.Hour, 15*time.Minute
+		if req.DebugDay {
+			pairTTL, grantTTL, progressTTL = 24*time.Hour, 24*time.Hour, 24*time.Hour
+		}
+		p := &progress{stage: "pair_issued", expires: a.now().Add(progressTTL)}
 		a.latest[key] = p
-		raw = a.issue(ticket{grant: grant{p, &sessionHistory{issued: make(map[string]assignment), input: make(map[string][32]byte)}, key, tab, scope, a.now().Add(12 * time.Hour)}, Kind: "pair", Retry: req.Retry}, 10*time.Minute)
-		respond(w, 201, fields{"pair": raw, "expires_in": 600})
+		raw = a.issue(ticket{grant: grant{req.DebugDay, p, &sessionHistory{issued: make(map[string]assignment), input: make(map[string][32]byte)}, key, tab, scope, a.now().Add(grantTTL)}, Kind: "pair", Retry: req.Retry}, pairTTL)
+		respond(w, 201, fields{"pair": raw, "expires_in": int(pairTTL.Seconds())})
 	}))
 	transport := teacherTransport(s)
 	guard("/teacher/mcp", func(w http.ResponseWriter, r *http.Request) {
