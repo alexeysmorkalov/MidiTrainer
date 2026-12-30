@@ -34,6 +34,8 @@ func (s settings) valid() bool {
 const maxDemoPlays = 8
 
 type heartbeat struct {
+	Duet         bool   `json:"duet,omitempty"`
+	Guide        string `json:"guide,omitempty"`
 	Practice     bool   `json:"practice,omitempty"`
 	LessonModes  bool   `json:"lessonModes,omitempty"`
 	Mode         string `json:"mode,omitempty"`
@@ -53,6 +55,7 @@ type heartbeat struct {
 	Ack     string `json:"ack"`
 }
 type assignment struct {
+	Guide      string `json:"guide,omitempty"`
 	stopTarget string // server snapshot, never accepted from the wire
 	Bars       int    `json:"bars,omitempty"`
 
@@ -69,7 +72,26 @@ func (a assignment) needsModes() bool {
 	return a.Mode != "" || (a.Exercise != nil && a.Exercise.Rhythm != "")
 }
 
+func (a assignment) duet() bool { return a.Exercise != nil && a.Exercise.Hand == "both" }
+
+func (a assignment) cancellableStart() bool {
+	return a.Action == "demo" && (a.Mode == "practice" || a.duet())
+}
+
 func (a assignment) validAction() bool {
+	if a.duet() && a.Action == "start" {
+		return false
+	}
+	if a.Guide != "" {
+		if !a.duet() || a.Action != "demo" || (a.Mode == "practice" && a.Guide != "none") {
+			return false
+		}
+		switch a.Guide {
+		case "both", "left", "right", "none":
+		default:
+			return false
+		}
+	}
 	if a.Bars != 0 && (a.Mode != "practice" || a.Bars < 1 || a.Bars > 4) {
 		return false
 	}
@@ -126,7 +148,7 @@ func (s *exchange) control(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(403)
 			return
 		}
-		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 12<<10))
 		dec.DisallowUnknownFields()
 		switch r.Method {
 		case "POST":
@@ -206,9 +228,9 @@ func (s *exchange) syncWithVoice(key [32]byte, method string, h heartbeat, a ass
 		if cmd := st.Command; cmd != nil && cmd.State == "pending" {
 			same := reflect.DeepEqual(h.settings, cmd.settings)
 			switch {
-			case cmd.Mode == "practice" && !h.Practice:
+			case cmd.duet() && !h.Duet, cmd.Mode == "practice" && !h.Practice:
 				cmd.State = "cancelled"
-			case cmd.CancelStart != "" && h.Running && h.Mode == "practice" && h.Ack == cmd.CancelStart && h.Window != "" && (st.pendingVoice == nil || st.pendingVoice == st.voice):
+			case cmd.CancelStart != "" && h.Running && h.Demo && h.Ack == cmd.CancelStart && h.Window != "" && (st.pendingVoice == nil || st.pendingVoice == st.voice):
 				// The tablet already consumed the superseded start. Follow only that run.
 				cmd.Window = h.Window
 				cmd.settings = h.settings
@@ -225,13 +247,16 @@ func (s *exchange) syncWithVoice(key [32]byte, method string, h heartbeat, a ass
 				} else if st.pendingVoice != nil && st.voiceWindow != h.Window {
 					cmd.State = "cancelled"
 				}
-			case h.Done == cmd.ID && cmd.Mode == h.Mode && (cmd.Repeats <= 1 || h.DemoPlays == cmd.Repeats) && (same || (cmd.Action == "stop" && reflect.DeepEqual(h.Exercise, cmd.Exercise) && h.Task == cmd.Task)) && h.Running == (cmd.Action != "stop") && h.Demo == (cmd.Action == "demo" || cmd.Action == "tempo"):
+			case h.Done == cmd.ID && (cmd.Guide == "" || cmd.Guide == h.Guide) && cmd.Mode == h.Mode && (cmd.Repeats <= 1 || h.DemoPlays == cmd.Repeats) && (same || (cmd.Action == "stop" && reflect.DeepEqual(h.Exercise, cmd.Exercise) && h.Task == cmd.Task)) && h.Running == (cmd.Action != "stop") && h.Demo == (cmd.Action == "demo" || cmd.Action == "tempo"):
 				cmd.State = "applied"
 			case h.Window != cmd.Window:
 				cmd.State = "cancelled"
 			}
 		}
 	case "PUT":
+		if a.duet() && !st.Device.Duet {
+			return nil, 409
+		}
 		if a.Mode == "practice" && !st.Device.Practice {
 			return nil, 409
 		}
@@ -247,15 +272,15 @@ func (s *exchange) syncWithVoice(key [32]byte, method string, h heartbeat, a ass
 		if st.Command == nil || !reflect.DeepEqual(st.Command.assignment, a) {
 			// A heartbeat may confirm the launch between bound() and this lock.
 			if a.stopTarget != "" {
-				if st.Command == nil || st.Command.ID != a.stopTarget || st.Command.Mode != "practice" {
+				if st.Command == nil || st.Command.ID != a.stopTarget || !st.Command.cancellableStart() {
 					return nil, 409
 				}
-				if st.Command.State == "applied" && st.Device.Running && st.Device.Mode == "practice" && st.Device.Ack == a.stopTarget {
+				if st.Command.State == "applied" && st.Device.Running && st.Device.Demo && st.Device.Ack == a.stopTarget {
 					a.Window = st.Device.Window
 					a.settings = st.Device.settings
 				}
 			}
-			cancel := a.Action == "stop" && st.Command != nil && st.Command.State == "pending" && st.Command.Mode == "practice" && st.Command.Window == a.Window
+			cancel := a.Action == "stop" && st.Command != nil && st.Command.State == "pending" && st.Command.cancellableStart() && st.Command.Window == a.Window
 			var target string
 			if cancel {
 				target = st.Command.ID

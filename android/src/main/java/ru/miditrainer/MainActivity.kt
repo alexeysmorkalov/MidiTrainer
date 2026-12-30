@@ -120,6 +120,7 @@ private fun LessonScreen(t: Trainer) {
                         t.playMode == "practice" -> "Без оценки"
                         t.playMode == "echo" -> "Пара ${t.demoPass}/${t.demoPlays}"
                         t.playMode == "bass" -> "Бас"
+                        score.duet && t.demo -> "${t.playingGuide.title} · ${t.demoPass}/${t.demoPlays}"
                         t.demo -> "Образец ${t.demoPass}/${t.demoPlays}"
                         t.useMidi -> "MIDI"
                         else -> "Экран"
@@ -134,8 +135,8 @@ private fun LessonScreen(t: Trainer) {
             if (!t.running) {
                 FlowRow(Modifier.fillMaxWidth()) {
                     Column(Modifier.weight(1f).widthIn(min = 132.dp)) {
-                        val hand = if (score.hand == "right") "Правая" else "Левая"
-                        val grid = if (score.division > 1) " · ${score.rhythmLabel}" else ""
+                        val hand = if (score.duet) "Обе руки" else if (score.hand == "right") "Правая" else "Левая"
+                        val grid = if (!score.duet && score.division > 1) " · ${score.rhythmLabel}" else ""
                         Text("${score.title} · $hand$grid", fontSize = 18.sp, fontWeight = FontWeight.Bold)
                         Text(if (t.online && t.voice.connected && t.drill == null) "ChatGPT на связи" else t.connection, color = if (t.online) mint else muted, fontSize = 13.sp)
                     }
@@ -152,12 +153,25 @@ private fun LessonScreen(t: Trainer) {
                             TextButton(onClick = { menu = true }) { Text("Сменить") }
                             DropdownMenu(menu,{ menu = false }) {
                                 val options = tasks.keys.map { Setup(it,config.bpm) } +
-                                    (listOfNotNull(t.sample,t.bass,t.received) + rhythmChecks).distinct().map { Setup("custom",config.bpm,it) }
+                                    (listOfNotNull(t.sample,t.bass,t.duetCheck,t.received) + rhythmChecks).distinct().map { Setup("custom",config.bpm,it) }
                                 options.forEach { option ->
                                     DropdownMenuItem(text = { Text(option.score.title) },onClick = {
                                         if (option != config) t.configure(option)
                                         menu = false
                                     })
+                                }
+                            }
+                        }
+                    }
+                    if (score.duet) {
+                        var chooseGuide by remember { mutableStateOf(false) }
+                        Box {
+                            TextButton(onClick = { chooseGuide = true }) { Text("Звук · ${t.chosenGuide.title}") }
+                            DropdownMenu(chooseGuide,{ chooseGuide = false }) {
+                                Guide.entries.forEach { option ->
+                                    DropdownMenuItem(text = { Text(option.title) },
+                                        leadingIcon = { RadioButton(option == t.chosenGuide,null) },
+                                        onClick = { t.chosenGuide = option; chooseGuide = false })
                                 }
                             }
                         }
@@ -185,7 +199,7 @@ private fun LessonScreen(t: Trainer) {
                             }
                         }
                     }
-                    if (t.midi.canSend) TextButton(onClick = { t.start(true,true) }) { Text("На Yamaha") }
+                    if (!score.duet && t.midi.canSend) TextButton(onClick = { t.start(true,true) }) { Text("На Yamaha") }
                     Tempo(t)
                     Button(onClick = { t.startLocal() }) { Text("Начать") }
                 }
@@ -199,6 +213,8 @@ private fun LessonScreen(t: Trainer) {
                         if (t.practiceBars > 0) t.beat else t.beat/config.score.division)
                     t.playMode == "bass" -> if (t.pendingBpm != 0) "С нового такта · ${t.pendingBpm} BPM" else "Играйте правой рукой под бас · до остановки"
                     t.playMode == "echo" -> if (t.answering) "Играйте под метроном · без оценки" else "Запомните рисунок. Затем ваша очередь."
+                    score.duet && !t.running && t.summary.isEmpty() -> "Слушать — выбранные партии. Начать — метроном без оценки."
+                    score.duet && t.running -> "Обе партии на экране · без оценки"
                     t.summary.isNotEmpty() -> t.summary
                     !t.running && standPractice(t.keyboard,t.useMidi) -> "Пюпитр · метроном без оценки. Для ввода с экрана откройте «Вид»."
                     t.drill != null -> "Один такт после четырёх щелчков · без отправки сводки"
@@ -228,7 +244,7 @@ private fun LessonScreen(t: Trainer) {
             }
             if (t.practiceBars == 0 && !t.useMidi && (t.keyboard || (t.running && !t.demo))) {
                 Keyboard(t)
-                val chords = config.score.steps.map { it.notes }.filter { it.size > 1 }.distinct()
+                val chords = if (score.duet) emptyList() else config.score.steps.map { it.notes }.filter { it.size > 1 }.distinct()
                 if (chords.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     chords.forEach { notes ->
@@ -248,15 +264,19 @@ private fun LessonScreen(t: Trainer) {
 @Composable
 private fun Keyboard(t: Trainer) {
     val score = t.current.score
-    val notes = listOf(0,2,4,5,7,9,11,12).map { score.base + it }
-    val active = if (t.running && t.beat < 0) emptyList() else score.at(if (t.running) t.beat else 0).notes
+    val notes = remember(score) {
+        val span = if (score.duet) 36..84 else score.base..score.base+12
+        span.filter { it%12 in listOf(0,2,4,5,7,9,11) }
+    }
+    val active = if (t.running && t.beat < 0) emptyList() else score.activeNotes(if (t.running) t.beat else 0)
     BoxWithConstraints(Modifier.fillMaxWidth().height(130.dp)) {
-        val width = maxWidth/8
+        val width = maxWidth/notes.size
         notes.forEachIndexed { i,n ->
-            Key(Modifier.offset(x = width*i).width(width).fillMaxHeight().padding(1.dp),noteName(n),
-                if (n in active) mint else Color(0xFFE7EEF7), ink, pitch = pitchLabel(n)) { t.press(n) }
+            Key(Modifier.offset(x = width*i).width(width).fillMaxHeight().padding(1.dp),if (score.duet) "" else noteName(n),
+                if (n in active) mint else Color(0xFFE7EEF7), ink, pitch = if (score.duet && n%12!=0) null else pitchLabel(n)) { t.press(n) }
         }
-        for (i in listOf(0,1,3,4,5)) {
+        for (i in 0 until notes.lastIndex) {
+            if (notes[i+1]-notes[i] == 1) continue
             Key(Modifier.offset(x = width*(i+0.69f)).width(width*0.62f).height(74.dp),
                 "",if (notes[i]+1 in active) mint else Color(0xFF080D15), Color.White) { t.press(notes[i]+1) }
         }

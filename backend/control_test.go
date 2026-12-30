@@ -78,7 +78,7 @@ func TestLessonControl(t *testing.T) {
 	h.Ack = ""
 	request("POST", tablet, h, 200)
 	a.Task = "custom"
-	a.Exercise = &exercise{"sample", 1, "До", "right", []step{{[]int{60}, 4}}, ""}
+	a.Exercise = &exercise{"sample", 1, "До", "right", []step{{[]int{60}, 4}}, nil, "", ""}
 	request("PUT", owner, a, 409)
 	h.Protocol = 1
 	request("POST", tablet, h, 200)
@@ -168,10 +168,15 @@ func TestRepeatSupport(t *testing.T) {
 }
 
 func TestPracticeStopDuringStart(t *testing.T) {
+	for _, duet := range []bool{false, true} {
+		checkStopDuringStart(t, duet)
+	}
+}
+func checkStopDuringStart(t *testing.T, duet bool) {
 	for _, consumed := range []bool{false, true} {
 		s := newExchange()
 		var key [32]byte
-		h := heartbeat{Tab: randomCommandID(), Window: randomCommandID(), Protocol: 1, LessonModes: true, Practice: true, settings: settings{Task: "pulse", BPM: 60}}
+		h := heartbeat{Tab: randomCommandID(), Window: randomCommandID(), Protocol: 1, LessonModes: true, Practice: true, Duet: duet, settings: settings{Task: "pulse", BPM: 60}}
 		report := func() command {
 			b, _ := s.syncStation(key, "POST", h, assignment{})
 			var r struct{ Command command }
@@ -183,6 +188,11 @@ func TestPracticeStopDuringStart(t *testing.T) {
 		report()
 		start := assignment{ID: randomCommandID(), Tab: h.Tab, Window: h.Window, settings: h.settings, Action: "demo", Mode: "practice"}
 		start.BPM = 65
+		if duet {
+			start.Mode = ""
+			start.Task = "custom"
+			start.Exercise = &exercise{ID: "duet", Revision: 1, Title: "Две руки", Hand: "both", Steps: []step{{[]int{60}, 4}}, LeftSteps: []step{{[]int{36}, 4}}}
+		}
 		stop := assignment{ID: randomCommandID(), Tab: h.Tab, Window: h.Window, settings: h.settings, Action: "stop"}
 		for _, a := range []assignment{start, stop} {
 			if _, code := s.syncStation(key, "PUT", heartbeat{}, a); code != 200 {
@@ -193,7 +203,7 @@ func TestPracticeStopDuringStart(t *testing.T) {
 			h.Ack = start.ID
 			h.Window = randomCommandID()
 			h.settings = start.settings
-			h.Mode = "practice"
+			h.Mode = start.Mode
 			h.Running = true
 			h.Demo = true
 		}
@@ -217,5 +227,45 @@ func TestPracticeStopDuringStart(t *testing.T) {
 		if _, code := s.syncStation(key, "PUT", heartbeat{}, stop); code != 409 {
 			t.Fatal("stale stop")
 		}
+	}
+}
+
+func TestDuetCapability(t *testing.T) {
+	s := newExchange()
+	var key [32]byte
+	h := heartbeat{Tab: randomCommandID(), Window: randomCommandID(), Protocol: 1, settings: settings{Task: "pulse", BPM: 60}}
+	s.syncStation(key, "POST", h, assignment{})
+	e := &exercise{ID: "duet", Revision: 1, Title: "Две руки", Hand: "both", Steps: []step{{[]int{60}, 4}}, LeftSteps: []step{{[]int{36}, 4}}}
+	a := assignment{ID: randomCommandID(), Tab: h.Tab, Window: h.Window, settings: settings{Task: "custom", Exercise: e, BPM: 60}, Action: "demo", Guide: "left"}
+	if _, code := s.syncStation(key, "PUT", heartbeat{}, a); code != 409 {
+		t.Fatal("old client accepted duet")
+	}
+	h.Duet = true
+	s.syncStation(key, "POST", h, assignment{})
+	if _, code := s.syncStation(key, "PUT", heartbeat{}, a); code != 200 {
+		t.Fatal("new client rejected duet")
+	}
+	h.Demo = true
+	h.Running = true
+	h.Done = a.ID
+	h.settings = a.settings
+	h.Guide = "right"
+	b, _ := s.syncStation(key, "POST", h, assignment{})
+	if strings.Contains(string(b), "applied") {
+		t.Fatal("incorrect guide acknowledged")
+	}
+	a.Mode = "practice"
+	if a.validAction() {
+		t.Fatal("audible practice")
+	}
+	a.Guide = "none"
+	if !a.validAction() {
+		t.Fatal("silent practice")
+	}
+	a.Action = "start"
+	a.Mode = ""
+	a.Guide = ""
+	if a.validAction() {
+		t.Fatal("duet scored without support")
 	}
 }

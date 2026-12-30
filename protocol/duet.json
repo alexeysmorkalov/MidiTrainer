@@ -1,0 +1,9 @@
+{
+  "id": "duet-check", "revision": 1, "title": "Две руки · удержание баса",
+  "hand": "both",
+  "steps": [
+    {"notes":[60],"beats":1},{"notes":[63],"beats":1},{"notes":[65],"beats":1},{"notes":[66],"beats":1},
+    {"notes":[67,72],"beats":2},{"notes":[],"beats":1},{"notes":[60],"beats":1}
+  ],
+  "leftSteps": [{"notes":[36],"beats":4},{"notes":[41],"beats":4}]
+}

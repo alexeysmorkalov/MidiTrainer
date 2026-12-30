@@ -23,10 +23,11 @@ class ModesServerTest {
         var ack = ""
         var done = ""
         var count = 1
+        var active = false
+        var guide = Guide.BOTH
         var token = ""
         fun report(): JSONObject {
-            val active = mode.isNotEmpty()
-            val msg = heartbeat(tab,ack,config,active,false,window,done,true,active,link,token.isNotEmpty(),count,mode)
+            val msg = heartbeat(tab,ack,config,active,false,window,done,true,active,link,token.isNotEmpty(),count,mode,guide)
             val (code,body) = api.post("lesson-control",key,msg)
             assertEquals(200,code)
             return JSONObject(body)
@@ -55,7 +56,10 @@ class ModesServerTest {
             } ?: error("No command for $name")
             assertEquals(expected,order.action)
             assertEquals(args.optInt("bars"),order.bars)
-            assertTrue(order.allowed(window,mode.isNotEmpty()))
+            if (expected.isNotEmpty()) assertTrue(order.allowed(window,active))
+            active = expected == "demo" || expected == "tempo"
+            guide = order.guide
+            if (expected.isEmpty()) ack = order.id
             config = order.setup
             mode = order.mode
             if (order.action!="tempo") window=uid()
@@ -85,5 +89,20 @@ class ModesServerTest {
         execute("play_example",JSONObject().put("mode","practice").put("bars",2),"demo")
         assertEquals(1,count)
         execute("stop_exercise",JSONObject(),"stop")
+        val duet = Exercise.parse(JSONObject(java.io.File("../protocol/duet.json").readText()))
+        execute("set_exercise",JSONObject().put("exercise",duet.json()),"")
+        assertFalse(active)
+        assertEquals(duet,config.score)
+        for (choice in Guide.entries) {
+            execute("play_example",JSONObject().put("guide",choice.name.lowercase()).put("repeats",4),"demo")
+            assertEquals(choice,guide)
+            assertEquals(4,count)
+            execute("stop_exercise",JSONObject(),"stop")
+        }
+        execute("play_example",JSONObject().put("mode","practice"),"demo")
+        assertEquals(Guide.NONE,guide)
+        execute("stop_exercise",JSONObject(),"stop")
+        execute("set_exercise",JSONObject().put("exercise",cues.json()),"")
+        assertFalse(config.score.duet)
     }
 }
