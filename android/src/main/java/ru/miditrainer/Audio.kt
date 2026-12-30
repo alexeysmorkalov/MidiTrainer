@@ -27,35 +27,45 @@ fun practiceProgress(cycleBars: Int, pass: Int, plays: Int, quarter: Int): Strin
     return "Такт $bar/${cycleBars*plays} · круг $pass/$plays · доля ${quarter%4+1}/4"
 }
 
-fun renderAudio(setup: Setup, demo: Boolean, plays: Int = 1, echo: Boolean = false, practice: Boolean = false, bars: Int = 0): ShortArray {
+enum class Guide(val title: String) {
+    BOTH("Обе руки"), LEFT("Левая"), RIGHT("Правая"), NONE("Метроном");
+    fun includes(hand: String) = this == BOTH || name.equals(hand,true)
+}
+
+fun renderAudio(setup: Setup, demo: Boolean, plays: Int = 1, echo: Boolean = false, practice: Boolean = false, bars: Int = 0, guide: Guide = Guide.BOTH): ShortArray {
     require(if (practice) !demo && !echo else bars == 0 && (demo || (plays == 1 && !echo)))
+    val audible = demo && guide != Guide.NONE
     val timeline = Playback(setup, plays, echo, bars)
     val frames = setup.period * RATE / 1000
     val samples = ShortArray(ceil((timeline.quarters+4) * frames).toInt() + RATE/3)
     repeat(timeline.quarters+4) { i ->
         val start = (frames * i).roundToInt()
         val hz = if (i % 4 == 0) 1350 else 850
-        val level = if (demo && i >= 4) 3600 else 12000
+        val level = if (audible && i >= 4) 3600 else 12000
         repeat(RATE / 25) { j ->
             samples[start+j] = (level * exp(-j / 190.0) * sin(2 * PI * j * hz / RATE)).toInt().toShort()
         }
     }
-    if (demo) setup.score.steps.forEachIndexed { i, step ->
-        // Round each absolute onset separately, even at fractional frames per beat.
-        val starts = IntArray(plays) { pass ->
-            (frames * (4 + pass * (if (echo) 2 else 1) * setup.score.quarters + setup.score.starts[i].toDouble()/setup.score.division)).roundToInt()
-        }
-        val length = (frames * setup.score.length(i) / setup.score.division * 0.9).toInt()
-        for (note in step.notes) {
-            val phase = 2 * PI * 440 * 2.0.pow((note-69)/12.0) / RATE
-            val gain = 9000.0 / sqrt(step.notes.size.toDouble())
-            repeat(length) { j ->
-                val envelope = min(1.0, min(j/120.0, (length-j)/800.0)) * exp(-2.2*j/RATE)
-                val tone = sin(j*phase) + 0.24*sin(2*j*phase) + 0.11*sin(3*j*phase)
-                val amplitude = gain*envelope*tone
-                for (start in starts) {
-                    samples[start+j] = (samples[start+j] + amplitude).roundToInt()
-                        .coerceIn(-32768,32767).toShort()
+    if (audible) for (part in setup.score.parts) {
+        if (!guide.includes(part.hand)) continue
+        val volume = if (setup.score.duet) 4800.0 else 9000.0
+        part.steps.forEachIndexed { i, step ->
+            // Round each absolute onset separately, even at fractional frames per beat.
+            val starts = IntArray(plays) { pass ->
+                (frames * (4 + pass * (if (echo) 2 else 1) * setup.score.quarters + part.starts[i].toDouble()/setup.score.division)).roundToInt()
+            }
+            val length = (frames * part.length(i) / setup.score.division * 0.9).toInt()
+            for (note in step.notes) {
+                val phase = 2 * PI * 440 * 2.0.pow((note-69)/12.0) / RATE
+                val gain = volume / sqrt(step.notes.size.toDouble())
+                repeat(length) { j ->
+                    val envelope = min(1.0, min(j/120.0, (length-j)/800.0)) * exp(-2.2*j/RATE)
+                    val tone = sin(j*phase) + 0.24*sin(2*j*phase) + 0.11*sin(3*j*phase)
+                    val amplitude = gain*envelope*tone
+                    for (start in starts) {
+                        samples[start+j] = (samples[start+j] + amplitude).roundToInt()
+                            .coerceIn(-32768,32767).toShort()
+                    }
                 }
             }
         }

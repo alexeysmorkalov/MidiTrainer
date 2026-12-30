@@ -87,7 +87,7 @@ fun evaluate(setup: Setup, attacks: List<Attack>): Result {
     return Result(offsets, groups.size - offsets.count { it != null }, wrong, mistake)
 }
 
-data class Order(val id: String, val setup: Setup, val action: String = "", val window: String = "", val repeats: Int = 1, val mode: String = "", val bars: Int = 0, val cancelStart: String = "") {
+data class Order(val id: String, val setup: Setup, val action: String = "", val window: String = "", val repeats: Int = 1, val mode: String = "", val bars: Int = 0, val cancelStart: String = "", val guide: Guide = Guide.BOTH) {
     fun allowed(currentWindow: String, running: Boolean): Boolean =
         action in listOf("start","demo","stop","tempo") && window.isNotEmpty() &&
             window == currentWindow && (running == (action == "stop" || action == "tempo") ||
@@ -105,6 +105,7 @@ fun pendingOrder(response: JSONObject, tab: String, ack: String, elapsed: Long):
     if (cmd.has("bars") && (mode != "practice" || bars !in 1..4)) return null
     if (mode == "practice" && cmd.optString("action") != "demo") return null
     if (mode.isNotEmpty() && (mode !in listOf("echo","bass","practice") || cmd.optString("action") !in listOf("demo","tempo"))) return null
+    val guide = Guide.entries.firstOrNull { it.name.lowercase() == cmd.optString("guide","both") } ?: return null
     return Order(cmd.getString("id"), Setup(cmd.getString("task"), cmd.getInt("bpm"),
-        cmd.optJSONObject("exercise")?.let { Exercise.parse(it) }),cmd.optString("action"),cmd.optString("window"),repeats,mode,bars,cmd.optString("cancelStart"))
+        cmd.optJSONObject("exercise")?.let { Exercise.parse(it) }),cmd.optString("action"),cmd.optString("window"),repeats,mode,bars,cmd.optString("cancelStart"),guide)
 }

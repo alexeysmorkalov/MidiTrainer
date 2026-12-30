@@ -35,13 +35,14 @@ func (s *exchange) bound(g grant) (tabletStatus, error) {
 }
 
 type teacherInput struct {
+	Guide    string    `json:"guide,omitempty" jsonschema:"Only play_example with hand both. Audible hands: both (default), left, right, none (clicks only). Practice always uses none."`
 	Bars     *int      `json:"bars,omitempty" jsonschema:"Only mode practice. For metronome alone specify 1-4 bars per repeat instead of exercise or task."`
 	Mode     string    `json:"mode,omitempty" jsonschema:"Only play_example. practice shows silent cues with continuous clicks and one count-in, no scoring. echo alternates example and metronome-only response. repeats counts pairs (default 3). bass loops a left-hand exercise until stop_exercise, without repeats. Omit mode for plain demo."`
 	Repeats  *int      `json:"repeats,omitempty" jsonschema:"Only play_example: total plays 1-8 with one count-in. Omit for one play."`
 	Request  string    `json:"request_id" jsonschema:"Unique label for this instruction. Reuse only on retry, e.g. run-12."`
 	BPM      int       `json:"bpm,omitempty" jsonschema:"40 to 140. Omit to keep tempo."`
 	Task     string    `json:"task,omitempty" jsonschema:"pulse or transition. Omit to keep exercise or supply exercise instead."`
-	Exercise *exercise `json:"exercise,omitempty" jsonschema:"Custom 1-4 complete bars of 4/4. id lowercase ASCII, revision positive, title up to 48 characters, hand right (60-72) or left (48-60). Default steps have beats 1,2,4. With rhythm use beats=1 within a bar and notes 0-4 ascending unique MIDI numbers. Empty array is rest."`
+	Exercise *exercise `json:"exercise,omitempty" jsonschema:"Custom 1-4 complete bars of 4/4. id lowercase ASCII, revision positive, title up to 48 characters, hand right (60-72), left (48-60), or both with steps for right (48-84) and leftSteps for left (36-67) of equal length in bars, no simultaneous shared key. Default steps have beats 1,2,4. With rhythm use beats=1 within a bar and notes 0-4 ascending unique MIDI numbers. Empty array is rest."`
 }
 type requestOnly struct {
 	Request string `json:"request_id" jsonschema:"Unique label for this instruction. Reuse only on retry."`
@@ -128,6 +129,24 @@ func (s *exchange) dispatch(ctx context.Context, action string, in teacherInput)
 		a.Task = "custom"
 		a.Exercise = in.Exercise
 	}
+	a.Guide = in.Guide
+	if a.duet() {
+		if !st.Device.Duet {
+			return nil, errors.New("Для двух рук обновите MidiTrainer до 0.11.")
+		}
+		if action == "start" {
+			return nil, errors.New("Оценка двух рук ещё недоступна. Используйте play_example с mode practice.")
+		}
+		if action == "demo" && a.Guide == "" {
+			a.Guide = "both"
+			if a.Mode == "practice" {
+				a.Guide = "none"
+			}
+		}
+	}
+	if a.Guide != "" && !a.validAction() {
+		return nil, errors.New("Для двух рук выберите guide both, left, right или none. В практике допустимо только none.")
+	}
 	if a.needsModes() && !st.Device.LessonModes {
 		return nil, errors.New("Для этого ритма нужен MidiTrainer 0.8.")
 	}
@@ -150,7 +169,7 @@ func (s *exchange) dispatch(ctx context.Context, action string, in teacherInput)
 		}
 		a = previous
 	} else {
-		cancel := action == "stop" && st.Command != nil && st.Command.State == "pending" && st.Command.Mode == "practice"
+		cancel := action == "stop" && st.Command != nil && st.Command.State == "pending" && st.Command.cancellableStart()
 		if cancel {
 			a.stopTarget = st.Command.ID
 		}
@@ -175,6 +194,9 @@ func (s *exchange) dispatch(ctx context.Context, action string, in teacherInput)
 	answer := fields{"command_id": a.ID, "state": "pending", "bpm": a.BPM, "task": a.Task}
 	if a.Mode != "" {
 		answer["mode"] = a.Mode
+	}
+	if a.Guide != "" {
+		answer["guide"] = a.Guide
 	}
 	if a.Bars > 0 {
 		answer["bars"] = a.Bars
@@ -302,6 +324,10 @@ func (s *exchange) lessonStatus(g grant) (*mcp.CallToolResult, any, error) {
 	}
 	d := st.Device
 	out := fields{"online": st.Online, "running": d.Running, "demo": d.Demo, "remote": d.Window != "", "sharing": d.Sharing, "source": d.Source, "bpm": d.BPM, "task": d.Task, "exercise": d.Exercise, "control_scope": g.Scope == bothScopes}
+	out["duet"] = d.Duet
+	if d.Guide != "" {
+		out["guide"] = d.Guide
+	}
 	out["practice"] = d.Practice
 	out["lesson_modes"] = d.LessonModes
 	out["mode"] = d.Mode

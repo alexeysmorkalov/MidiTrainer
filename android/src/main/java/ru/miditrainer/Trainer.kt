@@ -35,7 +35,7 @@ class Trainer(app: Application) : AndroidViewModel(app) {
     }
 
     fun startLocal() {
-        if (standPractice(keyboard,useMidi)) start(listen = true, mode = "practice")
+        if (current.score.duet || standPractice(keyboard,useMidi)) start(listen = true, mode = "practice")
         else start()
     }
 
@@ -63,7 +63,7 @@ class Trainer(app: Application) : AndroidViewModel(app) {
             return "Остановлено преподавателем"
         }
         configure(order.setup,order.id)
-        start(listen = order.action == "demo",command = order.id, repeats = order.repeats, mode = order.mode, bars = order.bars)
+        start(listen = order.action == "demo",command = order.id, repeats = order.repeats, mode = order.mode, bars = order.bars, guide = order.guide)
         return "Запуск преподавателем"
     }
 
@@ -79,6 +79,10 @@ class Trainer(app: Application) : AndroidViewModel(app) {
     var connection by mutableStateOf("Локальное занятие")
     var sending by mutableStateOf(prefs.getBoolean("sending",false))
     var delivery by mutableStateOf(if (pending.isEmpty()) "" else "Сводка ожидает отправки")
+    val duetCheck = Exercise.parse(JSONObject(app.assets.open("duet.json").bufferedReader().use { it.readText() }))
+    var chosenGuide by mutableStateOf(Guide.BOTH)
+    var playingGuide by mutableStateOf(Guide.BOTH)
+        private set
     val sample = Exercise.parse(JSONObject(app.assets.open("steps.json").bufferedReader().use { it.readText() }))
     var received by mutableStateOf(prefs.getString("received",null)?.let { Exercise.parse(JSONObject(it)) })
     var setup by mutableStateOf(Setup(prefs.getString("task","pulse")!!, prefs.getInt("bpm",60),
@@ -257,7 +261,7 @@ class Trainer(app: Application) : AndroidViewModel(app) {
                         val sentWindow = activeWindow()
                         val body = heartbeat(tab,ack,setup,running,useMidi,
                             sentWindow,done,sending && pending.size < 24,demo,
-                            sentVoice.request,sentVoice.connected,demoPlays,playMode)
+                            sentVoice.request,sentVoice.connected,demoPlays,playMode,playingGuide)
                         val (code,json) = withContext(Dispatchers.IO) { transport.post("lesson-control",key,body) }
                         if (key == token) {
                             online = code == 200
@@ -343,7 +347,9 @@ class Trainer(app: Application) : AndroidViewModel(app) {
         summary = reason
     }
 
-    fun start(listen: Boolean = false, yamaha: Boolean = false, command: String = "", repeats: Int = 1, mode: String = "", bars: Int = 0) {
+    fun start(listen: Boolean = false, yamaha: Boolean = false, command: String = "", repeats: Int = 1, mode: String = "", bars: Int = 0,
+              guide: Guide = chosenGuide) {
+        if (current.score.duet && (!listen || yamaha)) return
         val practice = mode == "practice"
         if (bars != 0 && (!practice || bars !in 1..4)) return
         if (mode.isNotEmpty() && (!listen || yamaha)) return
@@ -352,6 +358,12 @@ class Trainer(app: Application) : AndroidViewModel(app) {
         if (running || (!practice && useMidi && !midi.ready)) return
         if (yamaha && (!listen || !midi.canSend)) return
         window = uid()
+        val selected = when {
+            practice -> Guide.NONE
+            current.score.duet -> guide
+            else -> Guide.BOTH
+        }
+        playingGuide = selected
         practiceBars = bars
         playMode = mode
         answering = false
@@ -377,7 +389,7 @@ class Trainer(app: Application) : AndroidViewModel(app) {
                     return@launch
                 }
                 val samples = withContext(Dispatchers.Default) {
-                    withWarmup(renderAudio(setup, listen && !yamaha && !practice, repeats, timeline.echo, practice, bars))
+                    withWarmup(renderAudio(setup, listen && !yamaha && !practice, repeats, timeline.echo, practice, bars, selected))
                 }
                 sound.play(samples)
                 ready = true

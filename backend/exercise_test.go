@@ -3,7 +3,7 @@ package main
 import "testing"
 
 func TestExercise(t *testing.T) {
-	e := exercise{"basic", 1, "Гамма", "left", []step{{[]int{48, 52, 55}, 2}, {[]int{}, 2}}, ""}
+	e := exercise{"basic", 1, "Гамма", "left", []step{{[]int{48, 52, 55}, 2}, {[]int{}, 2}}, nil, "", ""}
 	if !e.valid() {
 		t.Fatal("valid left hand")
 	}
@@ -40,5 +40,42 @@ func TestSubdivisions(t *testing.T) {
 		if l.valid() {
 			t.Fatal("invalid offset grid")
 		}
+	}
+}
+
+func TestDuet(t *testing.T) {
+	e := exercise{ID: "duet", Revision: 1, Title: "Две руки", Hand: "both", Steps: []step{{[]int{60, 77}, 2}, {[]int{}, 2}}, LeftSteps: []step{{[]int{36}, 4}}}
+	if !e.valid() {
+		t.Fatal("valid duet")
+	}
+	e.Rhythm = "eighth"
+	e.Steps = nil
+	for i := 0; i < 8; i++ {
+		e.Steps = append(e.Steps, step{[]int{60 + i}, 1})
+	}
+	e.LeftRhythm = "triplet"
+	e.LeftSteps = nil
+	for i := 0; i < 12; i++ {
+		e.LeftSteps = append(e.LeftSteps, step{[]int{36 + i}, 1})
+	}
+	if !e.valid() {
+		t.Fatal("independent grids")
+	}
+	e.LeftSteps[1].Notes = []int{60}
+	if e.valid() {
+		t.Fatal("same key still held")
+	}
+	e.LeftSteps[1].Notes = []int{37}
+	e.LeftSteps = e.LeftSteps[:11]
+	if e.valid() {
+		t.Fatal("incomplete second part")
+	}
+	e.LeftSteps = nil
+	if e.valid() {
+		t.Fatal("missing second part")
+	}
+	e.Hand = "right"
+	if e.valid() {
+		t.Fatal("orphaned rhythm")
 	}
 }
