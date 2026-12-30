@@ -54,13 +54,23 @@ fun renderAudio(setup: Setup, demo: Boolean, plays: Int = 1, echo: Boolean = fal
             val starts = IntArray(plays) { pass ->
                 (frames * (4 + pass * (if (echo) 2 else 1) * setup.score.quarters + part.starts[i].toDouble()/setup.score.division)).roundToInt()
             }
-            val length = (frames * part.length(i) / setup.score.division * 0.9).toInt()
+            val duration = frames * part.length(i) / setup.score.division
             for (note in step.notes) {
                 val phase = 2 * PI * 440 * 2.0.pow((note-69)/12.0) / RATE
-                val gain = volume / sqrt(step.notes.size.toDouble())
+                // Fade the extra upper partials out by C3. Adjacent harmonics
+                // preserve the pitch cue even when the speaker rolls off the root.
+                val bass = ((48-note)/12.0).coerceIn(0.0,1.0)
+                val decay = 2.2 - 1.42*bass
+                val gain = volume * (1 + 0.08*bass) / sqrt(step.notes.size.toDouble())
+                val length = (duration * (0.9 + 0.09*bass)).toInt()
                 repeat(length) { j ->
-                    val envelope = min(1.0, min(j/120.0, (length-j)/800.0)) * exp(-2.2*j/RATE)
-                    val tone = sin(j*phase) + 0.24*sin(2*j*phase) + 0.11*sin(3*j*phase)
+                    val envelope = min(1.0, min(j/120.0, (length-j)/800.0)) * exp(-decay*j/RATE)
+                    val x = j*phase
+                    var tone = sin(x) + 0.24*sin(2*x) + 0.11*sin(3*x)
+                    if (bass > 0) {
+                        tone += bass * (0.10*sin(3*x) - 0.26*sin(4*x) +
+                            0.20*sin(5*x) + 0.14*sin(6*x) - 0.09*sin(7*x))
+                    }
                     val amplitude = gain*envelope*tone
                     for (start in starts) {
                         samples[start+j] = (samples[start+j] + amplitude).roundToInt()
