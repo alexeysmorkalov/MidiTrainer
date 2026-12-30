@@ -54,6 +54,7 @@ class ModesServerTest {
                 pendingOrder(report(),tab,ack,0)
             } ?: error("No command for $name")
             assertEquals(expected,order.action)
+            assertEquals(args.optInt("bars"),order.bars)
             assertTrue(order.allowed(window,mode.isNotEmpty()))
             config = order.setup
             mode = order.mode
@@ -74,5 +75,15 @@ class ModesServerTest {
         assertEquals(55,config.bpm)
         execute("stop_exercise",JSONObject(),"stop")
         assertEquals("",mode)
+        val cues = Exercise("solo",1,"Практика","left",listOf(48,53,55).map { Step(listOf(it),4) })
+        execute("play_example",JSONObject().put("mode","practice").put("exercise",cues.json())
+            .put("bpm",60).put("repeats",4),"demo")
+        assertEquals("practice",mode)
+        assertEquals(4,count)
+        assertEquals(cues,config.score)
+        execute("stop_exercise",JSONObject(),"stop")
+        execute("play_example",JSONObject().put("mode","practice").put("bars",2),"demo")
+        assertEquals(1,count)
+        execute("stop_exercise",JSONObject(),"stop")
     }
 }

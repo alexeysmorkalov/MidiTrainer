@@ -34,6 +34,7 @@ func (s settings) valid() bool {
 const maxDemoPlays = 8
 
 type heartbeat struct {
+	Practice     bool   `json:"practice,omitempty"`
 	LessonModes  bool   `json:"lessonModes,omitempty"`
 	Mode         string `json:"mode,omitempty"`
 	MaxDemoPlays int    `json:"maxDemoPlays,omitempty"`
@@ -52,6 +53,9 @@ type heartbeat struct {
 	Ack     string `json:"ack"`
 }
 type assignment struct {
+	stopTarget string // server snapshot, never accepted from the wire
+	Bars       int    `json:"bars,omitempty"`
+
 	Mode    string `json:"mode,omitempty"`
 	Repeats int    `json:"repeats,omitempty"`
 	Action  string `json:"action,omitempty"`
@@ -66,13 +70,16 @@ func (a assignment) needsModes() bool {
 }
 
 func (a assignment) validAction() bool {
+	if a.Bars != 0 && (a.Mode != "practice" || a.Bars < 1 || a.Bars > 4) {
+		return false
+	}
 	if a.Action == "tempo" {
 		return a.Mode == "bass" && a.Repeats == 0 && idPattern.MatchString(a.Window) && a.Exercise != nil && a.Exercise.Hand == "left"
 	}
 	if a.Mode == "bass" && (a.Repeats != 0 || a.Exercise == nil || a.Exercise.Hand != "left") {
 		return false
 	}
-	if a.Mode != "" && (a.Action != "demo" || (a.Mode != "echo" && a.Mode != "bass")) {
+	if a.Mode != "" && (a.Action != "demo" || (a.Mode != "echo" && a.Mode != "bass" && a.Mode != "practice")) {
 		return false
 	}
 	if a.Repeats != 0 && (a.Action != "demo" || a.Repeats < 1 || a.Repeats > maxDemoPlays) {
@@ -89,6 +96,7 @@ func (a assignment) validAction() bool {
 }
 
 type command struct {
+	CancelStart string `json:"cancelStart,omitempty"`
 	assignment
 	Until time.Time `json:"until"`
 	State string    `json:"state"`
@@ -198,6 +206,13 @@ func (s *exchange) syncWithVoice(key [32]byte, method string, h heartbeat, a ass
 		if cmd := st.Command; cmd != nil && cmd.State == "pending" {
 			same := reflect.DeepEqual(h.settings, cmd.settings)
 			switch {
+			case cmd.Mode == "practice" && !h.Practice:
+				cmd.State = "cancelled"
+			case cmd.CancelStart != "" && h.Running && h.Mode == "practice" && h.Ack == cmd.CancelStart && h.Window != "" && (st.pendingVoice == nil || st.pendingVoice == st.voice):
+				// The tablet already consumed the superseded start. Follow only that run.
+				cmd.Window = h.Window
+				cmd.settings = h.settings
+				cmd.CancelStart = ""
 			case cmd.needsModes() && !h.LessonModes:
 				cmd.State = "cancelled"
 			case cmd.Repeats > 1 && h.MaxDemoPlays < cmd.Repeats:
@@ -217,6 +232,9 @@ func (s *exchange) syncWithVoice(key [32]byte, method string, h heartbeat, a ass
 			}
 		}
 	case "PUT":
+		if a.Mode == "practice" && !st.Device.Practice {
+			return nil, 409
+		}
 		if a.needsModes() && !st.Device.LessonModes {
 			return nil, 409
 		}
@@ -227,13 +245,28 @@ func (s *exchange) syncWithVoice(key [32]byte, method string, h heartbeat, a ass
 			return nil, 409
 		}
 		if st.Command == nil || !reflect.DeepEqual(st.Command.assignment, a) {
+			// A heartbeat may confirm the launch between bound() and this lock.
+			if a.stopTarget != "" {
+				if st.Command == nil || st.Command.ID != a.stopTarget || st.Command.Mode != "practice" {
+					return nil, 409
+				}
+				if st.Command.State == "applied" && st.Device.Running && st.Device.Mode == "practice" && st.Device.Ack == a.stopTarget {
+					a.Window = st.Device.Window
+					a.settings = st.Device.settings
+				}
+			}
+			cancel := a.Action == "stop" && st.Command != nil && st.Command.State == "pending" && st.Command.Mode == "practice" && st.Command.Window == a.Window
+			var target string
+			if cancel {
+				target = st.Command.ID
+			}
 			if a.Action != "" && (st.Device.Window != a.Window || st.Device.Protocol != 1 ||
-				st.Device.Running != (a.Action == "stop" || a.Action == "tempo") ||
+				!cancel && st.Device.Running != (a.Action == "stop" || a.Action == "tempo") ||
 				(a.Action == "tempo" && (st.Device.Mode != "bass" || !reflect.DeepEqual(st.Device.Exercise, a.Exercise))) ||
 				(a.Action == "stop" && !reflect.DeepEqual(st.Device.Exercise, a.Exercise))) {
 				return nil, 409
 			}
-			if st.Command != nil && st.Command.State == "pending" && !(a.Action == "stop" && st.Command.Action == "tempo") {
+			if st.Command != nil && st.Command.State == "pending" && !cancel && !(a.Action == "stop" && st.Command.Action == "tempo") {
 				return nil, 409
 			}
 			for _, id := range st.recent {
@@ -261,7 +294,7 @@ func (s *exchange) syncWithVoice(key [32]byte, method string, h heartbeat, a ass
 			if a.Action == "tempo" {
 				ttl = 15 * time.Second
 			}
-			st.Command = &command{a, now.Add(ttl), "pending"}
+			st.Command = &command{target, a, now.Add(ttl), "pending"}
 		}
 	}
 	if method == "POST" {

@@ -187,6 +187,19 @@ func TestVoiceSession(t *testing.T) {
 		t.Fatal("tempo")
 	}
 	order("stop_exercise", "stop-bass", false, false)
+	solo := fields{"session_id": id, "request_id": "solo", "mode": "practice", "bars": 3, "repeats": 4}
+	call("play_example", solo, false)
+	h.Practice = true
+	beat()
+	for _, v := range []int{0, 5} {
+		call("play_example", fields{"session_id": id, "request_id": "bad-bars", "mode": "practice", "bars": v}, false)
+	}
+	call("play_example", fields{"session_id": id, "request_id": "mixed", "mode": "practice", "bars": 1, "exercise": bass}, false)
+	result := order("play_example", "solo", true, true, solo)
+	if h.Mode != "practice" || h.DemoPlays != 4 || result["command_id"] != call("play_example", solo, true)["command_id"] {
+		t.Fatal("practice retry")
+	}
+	order("stop_exercise", "stop-solo", false, false)
 	h.Window = ""
 	beat()
 	call("get_lesson_status", auth, false)

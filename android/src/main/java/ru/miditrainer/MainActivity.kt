@@ -3,6 +3,7 @@ package ru.miditrainer
 import android.media.midi.MidiDeviceInfo
 import android.os.Bundle
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import android.view.WindowManager
@@ -80,12 +81,13 @@ private fun LessonScreen(t: Trainer) {
                 val title = when {
                     !t.running -> score.title
                     t.beat < 0 -> "Отсчёт · ${-t.beat}"
+                    t.practiceBars > 0 -> "Метроном"
                     t.playMode == "echo" -> if (t.answering) "Теперь вы" else "Слушайте"
                     else -> score.at(t.beat).notes.joinToString(" + ",transform = ::noteName).ifEmpty { "Пауза" }
                 }
                 Column(Modifier.weight(1f)) {
                     Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                    Text((if (score.hand == "right") "Правая" else "Левая") +
+                    Text(if (t.playMode == "practice") "Самостоятельная практика · без оценки" else (if (score.hand == "right") "Правая" else "Левая") +
                         " рука" + (if (score.division > 1) " · ${score.rhythmLabel}" else "") + (if (t.playMode == "echo") " · пара ${t.demoPass}/${t.demoPlays}" else if (t.playMode == "bass") " · аккомпанемент" else if (t.demo) " · образец ${t.demoPass}/${t.demoPlays}" else ""), color = muted, fontSize = 13.sp)
                 }
                 if (!t.running) {
@@ -133,7 +135,7 @@ private fun LessonScreen(t: Trainer) {
                     if (t.midi.canSend) TextButton(onClick = { t.start(true,true) }) { Text("На Yamaha") }
                 }
             }
-            Staff(config.score, if (t.running) t.beat else null, t.result)
+            if (t.practiceBars == 0) Staff(config.score, if (t.running) t.beat else null, t.result)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { t.tempo(config.bpm-1) },
                     enabled = (!t.running || t.playMode=="bass" && t.pendingBpm==0) && config.bpm > 40) { Text("−",fontSize = 22.sp) }
@@ -144,6 +146,9 @@ private fun LessonScreen(t: Trainer) {
                     contentPadding = PaddingValues(6.dp)) { Text(if (t.running) "Стоп" else if (t.result != null) "Повторить" else "Начать") }
             }
             Text(when {
+                t.playMode == "practice" -> if (t.beat < 0) "Вступление" else practiceProgress(
+                    t.practiceBars.takeIf { it > 0 } ?: (config.score.quarters/4), t.demoPass, t.demoPlays,
+                    if (t.practiceBars > 0) t.beat else t.beat/config.score.division)
                 t.playMode == "bass" -> if (t.pendingBpm != 0) "С нового такта · ${t.pendingBpm} BPM" else "Играйте правой рукой под бас · до остановки"
                 t.playMode == "echo" -> if (t.answering) "Играйте под метроном · без оценки" else "Запомните рисунок. Затем ваша очередь."
                 t.summary.isNotEmpty() -> t.summary
@@ -172,6 +177,7 @@ private fun LessonScreen(t: Trainer) {
                 }
             }
         }
+        if (t.practiceBars > 0) return@Column
         if (!t.useMidi) {
             Keyboard(t)
             val chords = config.score.steps.map { it.notes }.filter { it.size > 1 }.distinct()
@@ -195,12 +201,11 @@ private fun Keyboard(t: Trainer) {
     val score = t.current.score
     val notes = listOf(0,2,4,5,7,9,11,12).map { score.base + it }
     val active = if (t.running && t.beat < 0) emptyList() else score.at(if (t.running) t.beat else 0).notes
-    val names = listOf("До","Ре","Ми","Фа","Соль","Ля","Си","До")
     BoxWithConstraints(Modifier.fillMaxWidth().height(130.dp)) {
         val width = maxWidth/8
         notes.forEachIndexed { i,n ->
-            Key(Modifier.offset(x = width*i).width(width).fillMaxHeight().padding(1.dp),names[i],
-                if (n in active) mint else Color(0xFFE7EEF7), ink) { t.press(n) }
+            Key(Modifier.offset(x = width*i).width(width).fillMaxHeight().padding(1.dp),noteName(n),
+                if (n in active) mint else Color(0xFFE7EEF7), ink, pitch = pitchLabel(n)) { t.press(n) }
         }
         for (i in listOf(0,1,3,4,5)) {
             Key(Modifier.offset(x = width*(i+0.69f)).width(width*0.62f).height(74.dp),
@@ -210,7 +215,7 @@ private fun Keyboard(t: Trainer) {
 }
 
 @Composable
-private fun Key(mod: Modifier, name: String, bg: Color, fg: Color, press: () -> Unit) {
+private fun Key(mod: Modifier, name: String, bg: Color, fg: Color, pitch: String? = null, press: () -> Unit) {
     val trigger by rememberUpdatedState(press)
     var down by remember { mutableStateOf(false) }
     Box(mod.clip(RoundedCornerShape(7.dp)).background(if (down) Color(0xFFFFBC61) else bg)
@@ -220,7 +225,23 @@ private fun Key(mod: Modifier, name: String, bg: Color, fg: Color, press: () -> 
                 try { trigger(); tryAwaitRelease() } finally { down = false }
             })
         }.padding(bottom = 8.dp),contentAlignment = Alignment.BottomCenter) {
-        Text(name,color = fg,fontWeight = FontWeight.Bold,fontSize = 13.sp)
+        if (pitch == null) {
+            Text(name,color = fg,fontWeight = FontWeight.Bold,fontSize = 13.sp)
+        } else {
+            // Keep both lines below the black keys, including on narrow screens.
+            BoxWithConstraints {
+                val size = minOf(18.dp, maxWidth / 3)
+                with(LocalDensity.current) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(name, color = fg, fontWeight = FontWeight.Bold, maxLines = 1,
+                            fontSize = size.toSp(), lineHeight = (size + 4.dp).toSp())
+                        Text(pitch, color = if (down || bg == mint) Color(0xFF21475B) else Color(0xFF43658C),
+                            fontWeight = FontWeight.SemiBold, maxLines = 1,
+                            fontSize = (size * 0.85f).toSp(), lineHeight = (size + 2.dp).toSp())
+                    }
+                }
+            }
+        }
     }
 }
 

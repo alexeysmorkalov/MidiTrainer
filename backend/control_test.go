@@ -166,3 +166,56 @@ func TestRepeatSupport(t *testing.T) {
 		}
 	}
 }
+
+func TestPracticeStopDuringStart(t *testing.T) {
+	for _, consumed := range []bool{false, true} {
+		s := newExchange()
+		var key [32]byte
+		h := heartbeat{Tab: randomCommandID(), Window: randomCommandID(), Protocol: 1, LessonModes: true, Practice: true, settings: settings{Task: "pulse", BPM: 60}}
+		report := func() command {
+			b, _ := s.syncStation(key, "POST", h, assignment{})
+			var r struct{ Command command }
+			if err := json.Unmarshal(b, &r); err != nil {
+				t.Fatal(err)
+			}
+			return r.Command
+		}
+		report()
+		start := assignment{ID: randomCommandID(), Tab: h.Tab, Window: h.Window, settings: h.settings, Action: "demo", Mode: "practice"}
+		start.BPM = 65
+		stop := assignment{ID: randomCommandID(), Tab: h.Tab, Window: h.Window, settings: h.settings, Action: "stop"}
+		for _, a := range []assignment{start, stop} {
+			if _, code := s.syncStation(key, "PUT", heartbeat{}, a); code != 200 {
+				t.Fatal(code)
+			}
+		}
+		if consumed {
+			h.Ack = start.ID
+			h.Window = randomCommandID()
+			h.settings = start.settings
+			h.Mode = "practice"
+			h.Running = true
+			h.Demo = true
+		}
+		c := report()
+		if c.State != "pending" || c.ID != stop.ID || c.Window != h.Window || (!consumed && c.CancelStart != start.ID) {
+			t.Fatal(c)
+		}
+		h.Running = false
+		h.Mode = ""
+		h.Demo = false
+		h.Done = stop.ID
+		h.Window = randomCommandID()
+		if report().State != "applied" {
+			t.Fatal("missing stop acknowledgement")
+		}
+		start.ID = randomCommandID()
+		start.Window = h.Window
+		if _, code := s.syncStation(key, "PUT", heartbeat{}, start); code != 200 {
+			t.Fatal(code)
+		}
+		if _, code := s.syncStation(key, "PUT", heartbeat{}, stop); code != 409 {
+			t.Fatal("stale stop")
+		}
+	}
+}
