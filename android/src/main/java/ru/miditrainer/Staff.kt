@@ -8,26 +8,30 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlin.math.abs
 
 @Composable
-fun Staff(score: Exercise, beat: Int?, result: Result?) = key(score) {
+fun Staff(score: Exercise, beat: Int?, result: Result?, hints: Hints) = key(score) {
     val context = LocalContext.current
     val font = remember { context.resources.getFont(R.font.bravura) }
     val scroll = rememberScrollState()
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val width = maxOf(maxWidth, 74.dp + 46.dp * score.beats)
-        LaunchedEffect(beat, result) {
+        val rows = if (hints == Hints.OFF) 0 else score.steps.maxOf { it.notes.size }
+        val labelSize = 17.sp
+        val labelHeight = with(androidx.compose.ui.platform.LocalDensity.current) { labelSize.toDp() * 1.35f }
+        val width = maxOf(maxWidth, 88.dp + maxOf(54.dp,labelHeight * 2.2f) * score.beats)
+        LaunchedEffect(beat, result, width, maxWidth) {
             if (beat == null || beat < 0) scroll.scrollTo(0)
             else if (scroll.maxValue > 0) {
-                val x = (74f + (width.value-74f)*(beat+0.5f)/score.beats)
+                val x = (88f + (width.value-88f)*(beat+0.5f)/score.beats)
                 scroll.scrollTo(((x-maxWidth.value/2)*scroll.maxValue/(width-maxWidth).value).toInt().coerceAtLeast(0))
             }
         }
         Box(Modifier.horizontalScroll(scroll,enabled = beat == null)) {
-            Canvas(Modifier.width(width).height(126.dp)) {
+            Canvas(Modifier.width(width).height(150.dp + labelHeight * rows + (if (result == null) 0.dp else 22.dp))) {
                 val canvas = drawContext.canvas.nativeCanvas
-                val gap = 9.dp.toPx()
+                val gap = 11.dp.toPx()
                 val bottom = 8.5f*gap
                 val unit = (size.width-8*gap)/score.beats
                 val left = score.hand == "left"
@@ -53,7 +57,7 @@ fun Staff(score: Exercise, beat: Int?, result: Result?) = key(score) {
                 repeat(5) { line(0f,bottom-it*gap,size.width,bottom-it*gap,0xff9caec2.toInt()) }
                 symbol(if (left) '\ue062' else '\ue050', gap,bottom-(if (left) 3 else 1)*gap)
                 for (i in listOf(1,3)) symbol('\ue084',5*gap,bottom-i*gap)
-                val altered = mutableSetOf<Int>()
+                val altered = mutableMapOf<Int,Char>()
                 score.steps.forEachIndexed { i,step ->
                     val start = score.starts[i]
                     if (start%score.barUnits == 0) {
@@ -75,9 +79,8 @@ fun Staff(score: Exercise, beat: Int?, result: Result?) = key(score) {
                         symbol(if (eighth) '\ue4e6' else when(step.beats) { 1 -> '\ue4e5'; 2 -> '\ue4e4'; else -> '\ue4e3' },
                             x-gap/2,bottom-(if (step.beats == 4) 3 else 2)*gap,color)
                     } else {
-                        val degrees = step.notes.map {
-                            intArrayOf(0,0,1,1,2,3,3,4,4,5,5,6,7)[it-score.base] + if (left) 3 else -2
-                        }
+                        val pitches = step.notes.map(::writtenPitch)
+                        val degrees = pitches.map { it.degree(left) }
                         val up = degrees.first()+degrees.last() < 8
                         val top = bottom-degrees.last()*gap/2
                         val low = bottom-degrees.first()*gap/2
@@ -87,18 +90,33 @@ fun Staff(score: Exercise, beat: Int?, result: Result?) = key(score) {
                         if (eighth) symbol(if (up) '\ue240' else '\ue241',stem,
                             if (up) top-3.5f*gap else low+3.5f*gap,color)
                         var shifted = false
-                        step.notes.forEachIndexed { j,n ->
+                        step.notes.forEachIndexed { j,_ ->
                             val d = degrees[j]
                             val y = bottom-d*gap/2
                             shifted = j > 0 && d-degrees[j-1]<=1 && !shifted
                             val head = x + (if (shifted) 1.1f else 0f)*gap
                             if (d <= -2 || d >= 10) line(head-gap,y,head+gap,y,color)
-                            val sharp = n%12 in listOf(1,3,6,8,10)
-                            if (sharp || d in altered) symbol(if (sharp) '\ue262' else '\ue261',
-                                x-gap*(1.75f+0.85f*(j%2)),y,color)
-                            if (sharp) altered.add(d) else altered.remove(d)
+                            val accidental = pitches[j].accidental
+                            if (altered[d] != accidental) {
+                                val sign = when (accidental) {
+                                    '♭' -> '\ue260'
+                                    '♯' -> '\ue262'
+                                    else -> '\ue261'
+                                }
+                                symbol(sign,x-gap*(1.75f+0.85f*(j%2)),y,color)
+                                if (accidental == null) altered.remove(d) else altered[d] = accidental
+                            }
                             symbol(when(step.beats) { 1 -> '\ue0a4'; 2 -> '\ue0a3'; else -> '\ue0a2' },
                                 head-gap*(if (step.beats == 4) 0.85f else 0.6f),y,color)
+                        }
+                        if (rows > 0) {
+                            p.typeface = android.graphics.Typeface.DEFAULT_BOLD
+                            p.textAlign = Paint.Align.CENTER
+                            p.textSize = labelSize.toPx()
+                            p.color = color
+                            pitches.asReversed().forEachIndexed { row,pitch ->
+                                canvas.drawText(pitch.label(hints),x,148.dp.toPx()+labelHeight.toPx()*(row+1)-p.descent(),p)
+                            }
                         }
                         if (result != null) {
                             val ms = result.offsets[score.targets.indexOf(start)]
@@ -106,7 +124,7 @@ fun Staff(score: Exercise, beat: Int?, result: Result?) = key(score) {
                             p.textAlign = Paint.Align.CENTER
                             p.textSize = 13.dp.toPx()
                             p.color = when { ms == null -> 0xffff8899.toInt(); abs(ms)<=80 -> mint; else -> 0xffffbc61.toInt() }
-                            canvas.drawText(if (ms == null) "×" else if (ms > 0) "+$ms" else "$ms",x,13*gap,p)
+                            canvas.drawText(if (ms == null) "×" else if (ms > 0) "+$ms" else "$ms",x,size.height-5.dp.toPx(),p)
                         }
                     }
                 }

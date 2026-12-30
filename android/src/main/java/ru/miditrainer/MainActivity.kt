@@ -59,38 +59,91 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
+private fun StandMenu(t: Trainer) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        TextButton(onClick = { open = true }) { Text("Вид") }
+        DropdownMenu(open,{ open = false }) {
+            Hints.entries.forEach { option ->
+                DropdownMenuItem(text = { Text(option.title) },
+                    leadingIcon = { RadioButton(t.hints == option,null) },
+                    onClick = { t.display(option,t.keyboard); open = false })
+            }
+            HorizontalDivider()
+            DropdownMenuItem(text = { Text("Экранная клавиатура") },
+                leadingIcon = { Checkbox(t.keyboard,null) },
+                onClick = { t.display(t.hints,!t.keyboard); open = false })
+        }
+    }
+}
+
+@Composable
+private fun Tempo(t: Trainer) {
+    val bpm = t.current.bpm
+    var open by remember(t.running) { mutableStateOf(false) }
+    val enabled = !t.running || t.playMode == "bass" && t.pendingBpm == 0
+    Box {
+        TextButton(enabled = enabled, onClick = { open = true }) { Text("$bpm BPM") }
+        DropdownMenu(open && enabled,{ open = false }) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(enabled = bpm > 40, onClick = { t.tempo(bpm-1) }) { Text("−",fontSize = 22.sp) }
+                Text("$bpm BPM")
+                TextButton(enabled = bpm < 140, onClick = { t.tempo(bpm+1) }) { Text("+",fontSize = 22.sp) }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 private fun LessonScreen(t: Trainer) {
     var sheet by remember { mutableStateOf("") }
     LaunchedEffect(t.running) { if (t.running) sheet = "" }
     if (sheet.isNotEmpty()) Settings(t, sheet == "midi") { sheet = "" }
     val config = t.current
-    Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("MidiTrainer", fontSize = 21.sp, fontWeight = FontWeight.Bold)
-                Text(if (t.online && t.voice.connected && t.drill == null) "ChatGPT на связи" else t.connection, color = if (t.online) mint else muted, fontSize = 13.sp)
-            }
-            TextButton(onClick = { sheet = "midi" }, enabled = !t.running) { Text(if (t.useMidi) "● MIDI" else "USB MIDI") }
-            TextButton(onClick = { sheet = "link" }, enabled = !t.running) { Text("Урок") }
-        }
-        Column(Modifier.fillMaxWidth().background(panel,shape).padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                val score = config.score
-                val title = when {
-                    !t.running -> score.title
-                    t.beat < 0 -> "Отсчёт · ${-t.beat}"
-                    t.practiceBars > 0 -> "Метроном"
-                    t.playMode == "echo" -> if (t.answering) "Теперь вы" else "Слушайте"
-                    else -> score.at(t.beat).notes.joinToString(" + ",transform = ::noteName).ifEmpty { "Пауза" }
-                }
+    val score = config.score
+    val scroll = rememberScrollState()
+    LaunchedEffect(t.running,config.score) { scroll.scrollTo(0) }
+    Column(Modifier.safeDrawingPadding().padding(horizontal = 12.dp)) {
+        // Keep transport outside the score scroll while playing, even offline.
+        if (t.running) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                    Text(if (t.playMode == "practice") "Самостоятельная практика · без оценки" else (if (score.hand == "right") "Правая" else "Левая") +
-                        " рука" + (if (score.division > 1) " · ${score.rhythmLabel}" else "") + (if (t.playMode == "echo") " · пара ${t.demoPass}/${t.demoPlays}" else if (t.playMode == "bass") " · аккомпанемент" else if (t.demo) " · образец ${t.demoPass}/${t.demoPlays}" else ""), color = muted, fontSize = 13.sp)
+                    val title = when {
+                        t.beat < 0 -> "Отсчёт · ${-t.beat}"
+                        t.practiceBars > 0 -> "Метроном"
+                        t.playMode == "echo" -> if (t.answering) "Теперь вы" else "Слушайте"
+                        else -> "Такт ${t.beat / score.barUnits + 1} · доля ${t.beat / score.division % 4 + 1}"
+                    }
+                    Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    val status = when {
+                        t.playMode == "practice" -> "Без оценки"
+                        t.playMode == "echo" -> "Пара ${t.demoPass}/${t.demoPlays}"
+                        t.playMode == "bass" -> "Бас"
+                        t.demo -> "Образец ${t.demoPass}/${t.demoPlays}"
+                        t.useMidi -> "MIDI"
+                        else -> "Экран"
+                    }
+                    Text(status, color = muted, fontSize = 13.sp, maxLines = 1)
                 }
-                if (!t.running) {
+                Tempo(t)
+                Button(onClick = { t.stop() }) { Text("Стоп") }
+            }
+        }
+        Column(Modifier.weight(1f).verticalScroll(scroll),verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (!t.running) {
+                FlowRow(Modifier.fillMaxWidth()) {
+                    Column(Modifier.weight(1f).widthIn(min = 132.dp)) {
+                        val hand = if (score.hand == "right") "Правая" else "Левая"
+                        val grid = if (score.division > 1) " · ${score.rhythmLabel}" else ""
+                        Text("${score.title} · $hand$grid", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        Text(if (t.online && t.voice.connected && t.drill == null) "ChatGPT на связи" else t.connection, color = if (t.online) mint else muted, fontSize = 13.sp)
+                    }
+                    StandMenu(t)
+                    TextButton(onClick = { sheet = "midi" }, enabled = !t.running) { Text(if (t.useMidi) "● MIDI" else "USB MIDI") }
+                    TextButton(onClick = { sheet = "link" }, enabled = !t.running) { Text("Урок") }
+                }
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (t.drill != null) {
                         TextButton(onClick = { t.focus(null) }) { Text("Целиком") }
                     } else {
@@ -133,66 +186,62 @@ private fun LessonScreen(t: Trainer) {
                         }
                     }
                     if (t.midi.canSend) TextButton(onClick = { t.start(true,true) }) { Text("На Yamaha") }
+                    Tempo(t)
+                    Button(onClick = { t.startLocal() }) { Text("Начать") }
                 }
             }
-            if (t.practiceBars == 0) Staff(config.score, if (t.running) t.beat else null, t.result)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { t.tempo(config.bpm-1) },
-                    enabled = (!t.running || t.playMode=="bass" && t.pendingBpm==0) && config.bpm > 40) { Text("−",fontSize = 22.sp) }
-                Text("${config.bpm} BPM",fontWeight = FontWeight.Bold)
-                TextButton(onClick = { t.tempo(config.bpm+1) },
-                    enabled = (!t.running || t.playMode=="bass" && t.pendingBpm==0) && config.bpm < 140) { Text("+",fontSize = 22.sp) }
-                Button(onClick = { if (t.running) t.stop() else t.start() },modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(6.dp)) { Text(if (t.running) "Стоп" else if (t.result != null) "Повторить" else "Начать") }
-            }
-            Text(when {
-                t.playMode == "practice" -> if (t.beat < 0) "Вступление" else practiceProgress(
-                    t.practiceBars.takeIf { it > 0 } ?: (config.score.quarters/4), t.demoPass, t.demoPlays,
-                    if (t.practiceBars > 0) t.beat else t.beat/config.score.division)
-                t.playMode == "bass" -> if (t.pendingBpm != 0) "С нового такта · ${t.pendingBpm} BPM" else "Играйте правой рукой под бас · до остановки"
-                t.playMode == "echo" -> if (t.answering) "Играйте под метроном · без оценки" else "Запомните рисунок. Затем ваша очередь."
-                t.summary.isNotEmpty() -> t.summary
-                t.drill != null -> "Один такт после четырёх щелчков · без отправки сводки"
-                config.exercise != null -> "После четырёх щелчков играйте по нотам. Выдерживайте паузы."
-                config.task == "pulse" -> "После четырёх щелчков сыграйте 12 раз до (C4)."
-                else -> "8 раз C4, затем 4 аккорда C (до, ми, соль)."
-            }, color = muted)
-            t.result?.let { result ->
-                val tip = result.correction(config.score)
-                val part = t.drill
-                Text(tip?.label(part?.bar ?: 0, config.score.division) ?: "Все удары в пределах ±80 мс, без лишних нот.",
-                    color = if (tip == null) mint else Color(0xFFFFC77A),fontWeight = FontWeight.Bold)
-                if (part == null && t.comparison.isNotEmpty()) Text(t.comparison,color = mint)
-                Text("мс · − раньше, + позже, × пропуск",fontSize = 13.sp,color = muted)
-                if (part == null && config.score.quarters > 4) {
-                    Row(Modifier.horizontalScroll(rememberScrollState()),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Text("Разобрать",color = muted)
-                        config.score.targets.map { it/config.score.barUnits }.distinct().forEach { bar ->
-                            if (tip != null && tip.beat/config.score.barUnits == bar) {
-                                Button(onClick = { t.focus(bar) }) { Text("Такт ${bar+1}") }
-                            } else TextButton(onClick = { t.focus(bar) }) { Text("Такт ${bar+1}") }
+            Column(Modifier.fillMaxWidth().background(panel,shape).padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (t.practiceBars == 0) Staff(score, if (t.running) t.beat else null, t.result,t.hints)
+                Text(when {
+                    t.playMode == "practice" -> if (t.beat < 0) "Вступление" else practiceProgress(
+                        t.practiceBars.takeIf { it > 0 } ?: (config.score.quarters/4), t.demoPass, t.demoPlays,
+                        if (t.practiceBars > 0) t.beat else t.beat/config.score.division)
+                    t.playMode == "bass" -> if (t.pendingBpm != 0) "С нового такта · ${t.pendingBpm} BPM" else "Играйте правой рукой под бас · до остановки"
+                    t.playMode == "echo" -> if (t.answering) "Играйте под метроном · без оценки" else "Запомните рисунок. Затем ваша очередь."
+                    t.summary.isNotEmpty() -> t.summary
+                    !t.running && standPractice(t.keyboard,t.useMidi) -> "Пюпитр · метроном без оценки. Для ввода с экрана откройте «Вид»."
+                    t.drill != null -> "Один такт после четырёх щелчков · без отправки сводки"
+                    config.exercise != null -> "После четырёх щелчков играйте по нотам. Выдерживайте паузы."
+                    config.task == "pulse" -> "После четырёх щелчков сыграйте 12 раз до (C4)."
+                    else -> "8 раз C4, затем 4 аккорда C (до, ми, соль)."
+                }, color = muted)
+                t.result?.let { result ->
+                    val tip = result.correction(config.score)
+                    val part = t.drill
+                    Text(tip?.label(part?.bar ?: 0, config.score.division) ?: "Все удары в пределах ±80 мс, без лишних нот.",
+                        color = if (tip == null) mint else Color(0xFFFFC77A),fontWeight = FontWeight.Bold)
+                    if (part == null && t.comparison.isNotEmpty()) Text(t.comparison,color = mint)
+                    Text("мс · − раньше, + позже, × пропуск",fontSize = 13.sp,color = muted)
+                    if (part == null && config.score.quarters > 4) {
+                        Row(Modifier.horizontalScroll(rememberScrollState()),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text("Разобрать",color = muted)
+                            config.score.targets.map { it/config.score.barUnits }.distinct().forEach { bar ->
+                                if (tip != null && tip.beat/config.score.barUnits == bar) {
+                                    Button(onClick = { t.focus(bar) }) { Text("Такт ${bar+1}") }
+                                } else TextButton(onClick = { t.focus(bar) }) { Text("Такт ${bar+1}") }
+                            }
                         }
                     }
                 }
             }
-        }
-        if (t.practiceBars > 0) return@Column
-        if (!t.useMidi) {
-            Keyboard(t)
-            val chords = config.score.steps.map { it.notes }.filter { it.size > 1 }.distinct()
-            if (chords.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                chords.forEach { notes ->
-                    Key(Modifier.width(220.dp).height(50.dp),notes.joinToString(" + ", transform = ::noteName),
-                        panel,mint) { t.press(*notes.toIntArray()) }
+            if (t.practiceBars == 0 && !t.useMidi && (t.keyboard || (t.running && !t.demo))) {
+                Keyboard(t)
+                val chords = config.score.steps.map { it.notes }.filter { it.size > 1 }.distinct()
+                if (chords.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    chords.forEach { notes ->
+                        Key(Modifier.width(220.dp).height(50.dp),notes.joinToString(" + ", transform = ::noteName),
+                            panel,mint) { t.press(*notes.toIntArray()) }
+                    }
                 }
+            } else if (t.useMidi) {
+                Text("USB MIDI · ${t.midi.last.ifEmpty { "Сыграйте до (60)" }}",color = mint)
+                Text(if (t.midi.pedal) "Педаль нажата" else "Педаль отпущена")
             }
-        } else {
-            Text("USB MIDI · ${t.midi.last.ifEmpty { "Сыграйте до (60)" }}",color = mint)
-            Text(if (t.midi.pedal) "Педаль нажата" else "Педаль отпущена")
+            if (t.delivery.isNotEmpty()) Text(t.delivery,color = mint)
         }
-        if (t.delivery.isNotEmpty()) Text(t.delivery,color = mint)
     }
 }
 
