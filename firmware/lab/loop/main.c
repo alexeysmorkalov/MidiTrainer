@@ -4,6 +4,10 @@
 #include "hardware/clocks.h"
 #include "tusb.h"
 
+#if !defined(TUD_OPT_RHPORT) || TUD_OPT_RHPORT != 0 || !CFG_TUD_ENABLED
+#error "TinyUSB must initialize RP2040 USB device port 0"
+#endif
+
 // One GRB pixel, 10 PIO cycles per bit. Both branches end low.
 static void pixel_init(void) {
     const uint16_t code[] = {

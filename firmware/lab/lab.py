@@ -13,7 +13,7 @@ REPO = 'alexeysmorkalov/MidiTrainer'
 OWNER = REPO.split('/')[0]
 API = 'repos/' + REPO + '/issues/39/comments'
 IMAGE = Path(__file__).with_name('MidiTrainerLoop.uf2')
-SHA = '8927b833f32f54e4a68cbce3dbebe820d48d74538861bb8346d2138abeec47d1'
+SHA = '655a0e8c5f3c3a4ff936f4236e912f8100a08564f098613ee1b90aae8dedfb72'
 PING = bytes.fromhex('90 3c 40 80 3c 00')
 USB = Path('/sys/bus/usb/devices')
 
