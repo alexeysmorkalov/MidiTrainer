@@ -1,0 +1,1 @@
+Pico SDK 1.5.1, TinyUSB 0.15.0, GNU Arm Embedded Toolchain 14.2. Set PICO_SDK_PATH and PICO_TINYUSB_PATH, then run cmake -S . -B build && cmake --build build. RP2040-Zero only. Local test, TinyUSB sample VID/PID. USB MIDI echo, WS2812 on GP16. Disable host MIDI thru.
