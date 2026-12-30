@@ -23,6 +23,22 @@ class Trainer(app: Application) : AndroidViewModel(app) {
         voice = if (enable && remote && online && drill == null) VoiceLink(uid()) else VoiceLink()
     }
 
+    var hints by mutableStateOf(Hints.entries.firstOrNull { it.name == prefs.getString("hints",null) } ?: Hints.OCTAVE)
+        private set
+    var keyboard by mutableStateOf(prefs.getBoolean("keyboard",false))
+        private set
+
+    fun display(next: Hints, showKeys: Boolean) {
+        hints = next
+        keyboard = showKeys
+        prefs.edit().putString("hints",next.name).putBoolean("keyboard",showKeys).apply()
+    }
+
+    fun startLocal() {
+        if (standPractice(keyboard,useMidi)) start(listen = true, mode = "practice")
+        else start()
+    }
+
     var remote by mutableStateOf(prefs.getBoolean("remote",false))
         private set
     private fun activeWindow() = if (remote && drill == null) window else ""
