@@ -35,6 +35,9 @@ func (s *exchange) bound(g grant) (tabletStatus, error) {
 }
 
 type teacherInput struct {
+	From     *int      `json:"from_bar,omitempty" jsonschema:"Only play_example demo or practice. First bar (1-based), requires to_bar. Omit both for the whole piece."`
+	To       *int      `json:"to_bar,omitempty" jsonschema:"Last bar inclusive, up to 64. Use with from_bar."`
+	Loop     bool      `json:"loop,omitempty" jsonschema:"Repeat demo or practice until stop_exercise. Omit repeats."`
 	Guide    string    `json:"guide,omitempty" jsonschema:"Only play_example with hand both. Audible hands: both (default), left, right, none (clicks only). Practice always uses none."`
 	Bars     *int      `json:"bars,omitempty" jsonschema:"Only mode practice. For metronome alone specify 1-4 bars per repeat instead of exercise or task."`
 	Mode     string    `json:"mode,omitempty" jsonschema:"Only play_example. practice shows silent cues with continuous clicks and one count-in, no scoring. echo alternates example and metronome-only response. repeats counts pairs (default 3). bass loops a left-hand exercise until stop_exercise, without repeats. Omit mode for plain demo."`
@@ -42,7 +45,7 @@ type teacherInput struct {
 	Request  string    `json:"request_id" jsonschema:"Unique label for this instruction. Reuse only on retry, e.g. run-12."`
 	BPM      int       `json:"bpm,omitempty" jsonschema:"40 to 140. Omit to keep tempo."`
 	Task     string    `json:"task,omitempty" jsonschema:"pulse or transition. Omit to keep exercise or supply exercise instead."`
-	Exercise *exercise `json:"exercise,omitempty" jsonschema:"Custom 1-4 complete bars of 4/4. id lowercase ASCII, revision positive, title up to 48 characters, hand right (60-72), left (48-60), or both with steps for right (48-84) and leftSteps for left (36-67) of equal length in bars, no simultaneous shared key. Default steps have beats 1,2,4. With rhythm use beats=1 within a bar and notes 0-4 ascending unique MIDI numbers. Empty array is rest."`
+	Exercise *exercise `json:"exercise,omitempty" jsonschema:"Custom 1-64 complete bars of 4/4. id lowercase ASCII, revision positive, title up to 48 characters, hand right (60-72), left (48-60), or both with steps for right (48-84) and leftSteps for left (36-67) of equal length in bars, no simultaneous shared key. Default steps have beats 1,2,4. With rhythm use beats=1 within a bar and notes 0-4 ascending unique MIDI numbers. Empty array is rest."`
 }
 type requestOnly struct {
 	Request string `json:"request_id" jsonschema:"Unique label for this instruction. Reuse only on retry."`
@@ -126,8 +129,24 @@ func (s *exchange) dispatch(ctx context.Context, action string, in teacherInput)
 		a.Exercise = nil
 	}
 	if in.Exercise != nil {
+		if !in.Exercise.valid() {
+			return nil, errors.New("Укажите 1–64 полных такта 4/4. Проверьте ноты, ритм и одинаковую длину партий.")
+		}
 		a.Task = "custom"
 		a.Exercise = in.Exercise
+	}
+	if in.From != nil || in.To != nil {
+		if in.From == nil || in.To == nil || *in.From < 1 || *in.To < *in.From || *in.To > a.Exercise.bars() {
+			return nil, errors.New("Укажите обе границы в пределах партитуры, начиная с 1.")
+		}
+		a.From, a.To = *in.From, *in.To
+	}
+	a.Loop = in.Loop
+	if a.piece() && !st.Device.Pieces {
+		return nil, errors.New("Для произведений и диапазонов обновите MidiTrainer до 0.12.")
+	}
+	if a.Loop && in.Repeats != nil || a.piece() && !a.validAction() {
+		return nil, errors.New("Используйте play_example с образцом или practice. Выберите repeats либо loop. Для диапазона нужен нотный текст.")
 	}
 	a.Guide = in.Guide
 	if a.duet() {
@@ -197,6 +216,12 @@ func (s *exchange) dispatch(ctx context.Context, action string, in teacherInput)
 	}
 	if a.Guide != "" {
 		answer["guide"] = a.Guide
+	}
+	if a.From > 0 {
+		answer["from_bar"], answer["to_bar"] = a.From, a.To
+	}
+	if a.Loop {
+		answer["loop"] = true
 	}
 	if a.Bars > 0 {
 		answer["bars"] = a.Bars
@@ -313,7 +338,7 @@ func teacherTransport(s *exchange) http.Handler {
 			out, err := s.teacherResult(ctx, g, in)
 			return out, nil, err
 		})
-	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, DisableLocalhostProtection: true, MaxRequestBodyBytes: 32 << 10})
+	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, DisableLocalhostProtection: true, MaxRequestBodyBytes: lessonBodyLimit})
 }
 func randomCommandID() string { var b [16]byte; rand.Read(b[:]); return hex.EncodeToString(b[:]) }
 
@@ -325,6 +350,17 @@ func (s *exchange) lessonStatus(g grant) (*mcp.CallToolResult, any, error) {
 	d := st.Device
 	out := fields{"online": st.Online, "running": d.Running, "demo": d.Demo, "remote": d.Window != "", "sharing": d.Sharing, "source": d.Source, "bpm": d.BPM, "task": d.Task, "exercise": d.Exercise, "control_scope": g.Scope == bothScopes}
 	out["duet"] = d.Duet
+	out["max_bars"] = 4
+	if d.Pieces {
+		out["max_bars"] = maxBars
+	}
+	out["score_bars"] = d.Exercise.bars()
+	if d.From > 0 {
+		out["from_bar"], out["to_bar"] = d.From, d.To
+	}
+	if d.Loop {
+		out["loop"] = true
+	}
 	if d.Guide != "" {
 		out["guide"] = d.Guide
 	}
@@ -332,7 +368,7 @@ func (s *exchange) lessonStatus(g grant) (*mcp.CallToolResult, any, error) {
 	out["lesson_modes"] = d.LessonModes
 	out["mode"] = d.Mode
 	out["max_demo_plays"] = max(1, d.MaxDemoPlays)
-	if d.Demo && d.Mode != "bass" {
+	if d.Demo && !d.Loop && d.Mode != "bass" {
 		out["demo_plays"] = max(1, d.DemoPlays)
 	}
 	if st.Command != nil {

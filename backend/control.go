@@ -33,7 +33,14 @@ func (s settings) valid() bool {
 
 const maxDemoPlays = 8
 
+type phrase struct {
+	From int  `json:"from_bar,omitempty"`
+	To   int  `json:"to_bar,omitempty"`
+	Loop bool `json:"loop,omitempty"`
+}
 type heartbeat struct {
+	phrase
+	Pieces       bool   `json:"pieces,omitempty"`
 	Duet         bool   `json:"duet,omitempty"`
 	Guide        string `json:"guide,omitempty"`
 	Practice     bool   `json:"practice,omitempty"`
@@ -55,6 +62,7 @@ type heartbeat struct {
 	Ack     string `json:"ack"`
 }
 type assignment struct {
+	phrase
 	Guide      string `json:"guide,omitempty"`
 	stopTarget string // server snapshot, never accepted from the wire
 	Bars       int    `json:"bars,omitempty"`
@@ -74,11 +82,26 @@ func (a assignment) needsModes() bool {
 
 func (a assignment) duet() bool { return a.Exercise != nil && a.Exercise.Hand == "both" }
 
+func (a assignment) piece() bool {
+	return a.phrase != (phrase{}) || a.Exercise.bars() > 4 && a.Bars == 0
+}
+
 func (a assignment) cancellableStart() bool {
-	return a.Action == "demo" && (a.Mode == "practice" || a.duet())
+	return a.Action == "demo" && (a.Mode == "practice" || a.duet() || a.piece())
 }
 
 func (a assignment) validAction() bool {
+	if a.phrase != (phrase{}) {
+		if a.Action != "demo" || a.Bars != 0 || a.Loop && a.Repeats != 0 {
+			return false
+		}
+		if (a.From != 0 || a.To != 0) && (a.From < 1 || a.To < a.From || a.To > a.Exercise.bars()) {
+			return false
+		}
+	}
+	if a.piece() && (a.Action == "start" || a.Mode == "bass" || a.Mode == "echo") {
+		return false
+	}
 	if a.duet() && a.Action == "start" {
 		return false
 	}
@@ -148,7 +171,7 @@ func (s *exchange) control(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(403)
 			return
 		}
-		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 12<<10))
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, lessonBodyLimit))
 		dec.DisallowUnknownFields()
 		switch r.Method {
 		case "POST":
@@ -228,7 +251,7 @@ func (s *exchange) syncWithVoice(key [32]byte, method string, h heartbeat, a ass
 		if cmd := st.Command; cmd != nil && cmd.State == "pending" {
 			same := reflect.DeepEqual(h.settings, cmd.settings)
 			switch {
-			case cmd.duet() && !h.Duet, cmd.Mode == "practice" && !h.Practice:
+			case cmd.piece() && !h.Pieces, cmd.duet() && !h.Duet, cmd.Mode == "practice" && !h.Practice:
 				cmd.State = "cancelled"
 			case cmd.CancelStart != "" && h.Running && h.Demo && h.Ack == cmd.CancelStart && h.Window != "" && (st.pendingVoice == nil || st.pendingVoice == st.voice):
 				// The tablet already consumed the superseded start. Follow only that run.
@@ -247,14 +270,14 @@ func (s *exchange) syncWithVoice(key [32]byte, method string, h heartbeat, a ass
 				} else if st.pendingVoice != nil && st.voiceWindow != h.Window {
 					cmd.State = "cancelled"
 				}
-			case h.Done == cmd.ID && (cmd.Guide == "" || cmd.Guide == h.Guide) && cmd.Mode == h.Mode && (cmd.Repeats <= 1 || h.DemoPlays == cmd.Repeats) && (same || (cmd.Action == "stop" && reflect.DeepEqual(h.Exercise, cmd.Exercise) && h.Task == cmd.Task)) && h.Running == (cmd.Action != "stop") && h.Demo == (cmd.Action == "demo" || cmd.Action == "tempo"):
+			case h.Done == cmd.ID && cmd.phrase == h.phrase && (cmd.Guide == "" || cmd.Guide == h.Guide) && cmd.Mode == h.Mode && (cmd.Repeats <= 1 || h.DemoPlays == cmd.Repeats) && (same || (cmd.Action == "stop" && reflect.DeepEqual(h.Exercise, cmd.Exercise) && h.Task == cmd.Task)) && h.Running == (cmd.Action != "stop") && h.Demo == (cmd.Action == "demo" || cmd.Action == "tempo"):
 				cmd.State = "applied"
 			case h.Window != cmd.Window:
 				cmd.State = "cancelled"
 			}
 		}
 	case "PUT":
-		if a.duet() && !st.Device.Duet {
+		if a.piece() && !st.Device.Pieces || a.duet() && !st.Device.Duet {
 			return nil, 409
 		}
 		if a.Mode == "practice" && !st.Device.Practice {

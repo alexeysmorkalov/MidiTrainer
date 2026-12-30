@@ -32,27 +32,34 @@ enum class Guide(val title: String) {
     fun includes(hand: String) = this == BOTH || name.equals(hand,true)
 }
 
-fun renderAudio(setup: Setup, demo: Boolean, plays: Int = 1, echo: Boolean = false, practice: Boolean = false, bars: Int = 0, guide: Guide = Guide.BOTH): ShortArray {
+fun renderAudio(setup: Setup, demo: Boolean, plays: Int = 1, echo: Boolean = false, practice: Boolean = false, bars: Int = 0, guide: Guide = Guide.BOTH,
+                bar: Int? = null): ShortArray {
     require(if (practice) !demo && !echo else bars == 0 && (demo || (plays == 1 && !echo)))
     val audible = demo && guide != Guide.NONE
     val timeline = Playback(setup, plays, echo, bars)
     val frames = setup.period * RATE / 1000
-    val samples = ShortArray(ceil((timeline.quarters+4) * frames).toInt() + RATE/3)
-    repeat(timeline.quarters+4) { i ->
+    // A streamed block is either the count-in (0) or one original bar (1..64).
+    if (bar != null) require(bar in 0..setup.score.bars && plays == 1 && !echo && bars == 0)
+    val quarters = if (bar == null) timeline.quarters+4 else 4
+    val samples = ShortArray(if (bar == null) ceil(quarters*frames).toInt()+RATE/3 else (4*frames).roundToInt())
+    repeat(quarters) { i ->
         val start = (frames * i).roundToInt()
         val hz = if (i % 4 == 0) 1350 else 850
-        val level = if (audible && i >= 4) 3600 else 12000
+        val level = if (audible && (i >= 4 || (bar ?: 0) > 0)) 3600 else 12000
         repeat(RATE / 25) { j ->
             samples[start+j] = (level * exp(-j / 190.0) * sin(2 * PI * j * hz / RATE)).toInt().toShort()
         }
     }
-    if (audible) for (part in setup.score.parts) {
+    if (audible && bar != 0) for (part in setup.score.parts) {
         if (!guide.includes(part.hand)) continue
         val volume = if (setup.score.duet) 4800.0 else 9000.0
         part.steps.forEachIndexed { i, step ->
+            val local = part.starts[i]
+            if (bar != null && local/part.barUnits != bar-1) return@forEachIndexed
             // Round each absolute onset separately, even at fractional frames per beat.
             val starts = IntArray(plays) { pass ->
-                (frames * (4 + pass * (if (echo) 2 else 1) * setup.score.quarters + part.starts[i].toDouble()/setup.score.division)).roundToInt()
+                if (bar != null) (frames * (local%part.barUnits) / part.division).roundToInt()
+                else (frames * (4 + pass * (if (echo) 2 else 1) * setup.score.quarters + part.starts[i].toDouble()/setup.score.division)).roundToInt()
             }
             val duration = frames * part.length(i) / setup.score.division
             for (note in step.notes) {

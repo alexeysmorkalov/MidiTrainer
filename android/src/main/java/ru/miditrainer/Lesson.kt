@@ -87,7 +87,7 @@ fun evaluate(setup: Setup, attacks: List<Attack>): Result {
     return Result(offsets, groups.size - offsets.count { it != null }, wrong, mistake)
 }
 
-data class Order(val id: String, val setup: Setup, val action: String = "", val window: String = "", val repeats: Int = 1, val mode: String = "", val bars: Int = 0, val cancelStart: String = "", val guide: Guide = Guide.BOTH) {
+data class Order(val id: String, val setup: Setup, val action: String = "", val window: String = "", val repeats: Int = 1, val mode: String = "", val bars: Int = 0, val cancelStart: String = "", val guide: Guide = Guide.BOTH, val range: IntRange? = null, val loop: Boolean = false) {
     fun allowed(currentWindow: String, running: Boolean): Boolean =
         action in listOf("start","demo","stop","tempo") && window.isNotEmpty() &&
             window == currentWindow && (running == (action == "stop" || action == "tempo") ||
@@ -106,6 +106,17 @@ fun pendingOrder(response: JSONObject, tab: String, ack: String, elapsed: Long):
     if (mode == "practice" && cmd.optString("action") != "demo") return null
     if (mode.isNotEmpty() && (mode !in listOf("echo","bass","practice") || cmd.optString("action") !in listOf("demo","tempo"))) return null
     val guide = Guide.entries.firstOrNull { it.name.lowercase() == cmd.optString("guide","both") } ?: return null
-    return Order(cmd.getString("id"), Setup(cmd.getString("task"), cmd.getInt("bpm"),
-        cmd.optJSONObject("exercise")?.let { Exercise.parse(it) }),cmd.optString("action"),cmd.optString("window"),repeats,mode,bars,cmd.optString("cancelStart"),guide)
+    val setup = Setup(cmd.getString("task"),cmd.getInt("bpm"),cmd.optJSONObject("exercise")?.let { Exercise.parse(it) })
+    val range = if (cmd.has("from_bar") || cmd.has("to_bar")) {
+        val first = cmd.opt("from_bar") as? Int ?: return null
+        val last = cmd.opt("to_bar") as? Int ?: return null
+        if (first !in 1..last || last > setup.score.bars) return null
+        first..last
+    } else null
+    val loop = cmd.optBoolean("loop")
+    val action = cmd.optString("action")
+    if ((loop || range != null) && (action != "demo" || bars != 0)) return null
+    if (loop && cmd.has("repeats")) return null
+    if ((range != null || loop || setup.score.bars > 4) && (mode == "bass" || mode == "echo" || action == "start")) return null
+    return Order(cmd.getString("id"),setup,action,cmd.optString("window"),repeats,mode,bars,cmd.optString("cancelStart"),guide,range,loop)
 }

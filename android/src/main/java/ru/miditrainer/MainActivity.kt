@@ -103,7 +103,7 @@ private fun LessonScreen(t: Trainer) {
     val config = t.current
     val score = config.score
     val scroll = rememberScrollState()
-    LaunchedEffect(t.running,config.score) { scroll.scrollTo(0) }
+    LaunchedEffect(t.running,config.score) { if (!t.running || t.practiceBars > 0) scroll.scrollTo(0) }
     Column(Modifier.safeDrawingPadding().padding(horizontal = 12.dp)) {
         // Keep transport outside the score scroll while playing, even offline.
         if (t.running) {
@@ -117,7 +117,8 @@ private fun LessonScreen(t: Trainer) {
                     }
                     Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                     val status = when {
-                        t.playMode == "practice" -> "Без оценки"
+                        t.looping -> "До остановки · круг ${t.demoPass} · без оценки"
+                        t.playMode == "practice" -> "Без оценки · ${t.demoPass}/${t.demoPlays}"
                         t.playMode == "echo" -> "Пара ${t.demoPass}/${t.demoPlays}"
                         t.playMode == "bass" -> "Бас"
                         score.duet && t.demo -> "${t.playingGuide.title} · ${t.demoPass}/${t.demoPlays}"
@@ -153,7 +154,7 @@ private fun LessonScreen(t: Trainer) {
                             TextButton(onClick = { menu = true }) { Text("Сменить") }
                             DropdownMenu(menu,{ menu = false }) {
                                 val options = tasks.keys.map { Setup(it,config.bpm) } +
-                                    (listOfNotNull(t.sample,t.bass,t.duetCheck,t.received) + rhythmChecks).distinct().map { Setup("custom",config.bpm,it) }
+                                    (listOfNotNull(t.sample,t.bass,t.duetCheck,t.blues,t.received) + rhythmChecks).distinct().map { Setup("custom",config.bpm,it) }
                                 options.forEach { option ->
                                     DropdownMenuItem(text = { Text(option.score.title) },onClick = {
                                         if (option != config) t.configure(option)
@@ -176,38 +177,52 @@ private fun LessonScreen(t: Trainer) {
                             }
                         }
                     }
+                    if (t.drill == null) RangePicker(t,score)
                     TextButton(onClick = { t.start(listen = true) }) { Text("Слушать") }
                     var choosePlays by remember { mutableStateOf(false) }
                     Box {
                         TextButton(onClick = { choosePlays = true }) { Text("Повторить") }
                         DropdownMenu(choosePlays,{ choosePlays = false }) {
-                            if (score.hand=="left" && t.drill==null) {
+                            if (!t.pieceMode && score.hand=="left" && t.drill==null) {
                                 DropdownMenuItem(text = { Text("Бас до остановки") },onClick = {
                                     choosePlays = false
                                     t.start(listen = true, mode = "bass")
                                 })
                             }
-                            DropdownMenuItem(text = { Text("Послушай — повтори × 3") },onClick = {
+                            if (!t.pieceMode) DropdownMenuItem(text = { Text("Послушай — повтори × 3") },onClick = {
                                 choosePlays = false
                                 t.start(listen = true, repeats = 3, mode = "echo")
+                            })
+                            DropdownMenuItem(text = { Text("Слушать до остановки") },onClick = {
+                                choosePlays = false
+                                t.start(listen = true, loop = true)
+                            })
+                            DropdownMenuItem(text = { Text("Метроном до остановки") },onClick = {
+                                choosePlays = false
+                                t.start(listen = true, mode = "practice", loop = true)
                             })
                             for (count in 2..MAX_PLAYS) {
                                 DropdownMenuItem(text = { Text("Слушать × $count") },onClick = {
                                     choosePlays = false
                                     t.start(listen = true, repeats = count)
                                 })
+                                DropdownMenuItem(text = { Text("Метроном × $count") },onClick = {
+                                    choosePlays = false
+                                    t.start(listen = true, repeats = count, mode = "practice")
+                                })
                             }
                         }
                     }
-                    if (!score.duet && t.midi.canSend) TextButton(onClick = { t.start(true,true) }) { Text("На Yamaha") }
+                    if (!t.pieceMode && !score.duet && t.midi.canSend) TextButton(onClick = { t.start(true,true) }) { Text("На Yamaha") }
                     Tempo(t)
                     Button(onClick = { t.startLocal() }) { Text("Начать") }
                 }
             }
             Column(Modifier.fillMaxWidth().background(panel,shape).padding(10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (t.practiceBars == 0) Staff(score, if (t.running) t.beat else null, t.result,t.hints)
+                if (t.practiceBars == 0) Staff(score, if (t.running) t.beat else null, t.result,t.hints,scroll,t.selection)
                 Text(when {
+                    t.playMode == "practice" && (t.selection != null || t.looping) -> "Играйте под метроном · без оценки"
                     t.playMode == "practice" -> if (t.beat < 0) "Вступление" else practiceProgress(
                         t.practiceBars.takeIf { it > 0 } ?: (config.score.quarters/4), t.demoPass, t.demoPlays,
                         if (t.practiceBars > 0) t.beat else t.beat/config.score.division)
@@ -414,5 +429,37 @@ private fun MidiDiagnostics(t: Trainer, dismiss: () -> Unit) {
         }) { Text(if (copied) "Скопировано" else "Копировать журнал") }
         Text(midi.journal,Modifier.fillMaxWidth().height(170.dp).background(ink).verticalScroll(scroll).padding(6.dp),
             color = Color.White,fontSize = 12.sp,lineHeight = 16.sp,fontFamily = FontFamily.Monospace)
+    }
+}
+
+@Composable
+private fun RangePicker(t: Trainer, score: Exercise) = key(score) {
+    var open by remember { mutableStateOf(false) }
+    val selected = t.selection
+    TextButton(onClick = { open = true }) {
+        Text(if (selected == null) "Такты 1–${score.bars}" else "Такты ${selected.first}–${selected.last}")
+    }
+    if (open) {
+        var from by remember { mutableStateOf((selected?.first ?: 1).toString()) }
+        var to by remember { mutableStateOf((selected?.last ?: score.bars).toString()) }
+        val first = from.toIntOrNull() ?: 0
+        val last = to.toIntOrNull() ?: 0
+        val numbers = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number)
+        AlertDialog(onDismissRequest = { open = false },title = { Text("Такты 1–${score.bars}") },
+            text = {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(from,{ from = it.filter(Char::isDigit).take(2) },Modifier.weight(1f),
+                        label = { Text("С такта") },singleLine = true,keyboardOptions = numbers)
+                    OutlinedTextField(to,{ to = it.filter(Char::isDigit).take(2) },Modifier.weight(1f),
+                        label = { Text("По такт") },singleLine = true,keyboardOptions = numbers)
+                }
+            },
+            confirmButton = {
+                Button(enabled = first in 1..last && last <= score.bars,onClick = {
+                    t.select(first..last)
+                    open = false
+                }) { Text("Выбрать") }
+            },
+            dismissButton = { TextButton(onClick = { t.select(null); open = false }) { Text("Целиком") } })
     }
 }

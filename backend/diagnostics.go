@@ -115,7 +115,7 @@ func (d *diagnostics) transport(s *exchange) http.Handler {
 	// Caddy connects over loopback with the original public Host. Check it
 	// explicitly before replacing the SDK's loopback-only host check.
 	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server },
-		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, DisableLocalhostProtection: true, MaxRequestBodyBytes: 32 << 10})
+		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, DisableLocalhostProtection: true, MaxRequestBodyBytes: lessonBodyLimit})
 }
 
 func registerDiagnostics(mux *http.ServeMux, d *diagnostics, s *exchange) {

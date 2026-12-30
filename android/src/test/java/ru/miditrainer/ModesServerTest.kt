@@ -25,9 +25,11 @@ class ModesServerTest {
         var count = 1
         var active = false
         var guide = Guide.BOTH
+        var range: IntRange? = null
+        var loop = false
         var token = ""
         fun report(): JSONObject {
-            val msg = heartbeat(tab,ack,config,active,false,window,done,true,active,link,token.isNotEmpty(),count,mode,guide)
+            val msg = heartbeat(tab,ack,config,active,false,window,done,true,active,link,token.isNotEmpty(),count,mode,guide,range,loop)
             val (code,body) = api.post("lesson-control",key,msg)
             assertEquals(200,code)
             return JSONObject(body)
@@ -59,6 +61,8 @@ class ModesServerTest {
             if (expected.isNotEmpty()) assertTrue(order.allowed(window,active))
             active = expected == "demo" || expected == "tempo"
             guide = order.guide
+            range = order.range
+            loop = order.loop
             if (expected.isEmpty()) ack = order.id
             config = order.setup
             mode = order.mode
@@ -104,5 +108,25 @@ class ModesServerTest {
         execute("stop_exercise",JSONObject(),"stop")
         execute("set_exercise",JSONObject().put("exercise",cues.json()),"")
         assertFalse(config.score.duet)
+        val piece = Exercise.parse(JSONObject(java.io.File("../protocol/blues.json").readText()))
+        execute("set_exercise",JSONObject().put("exercise",piece.json()),"")
+        assertFalse(active)
+        assertEquals(12,config.score.bars)
+        execute("play_example",JSONObject().put("from_bar",5).put("to_bar",8).put("repeats",3),"demo")
+        assertEquals(5..8,range)
+        assertEquals(3,count)
+        execute("stop_exercise",JSONObject(),"stop")
+        execute("play_example",JSONObject(),"demo")
+        assertNull(range)
+        assertEquals(piece,config.score)
+        execute("stop_exercise",JSONObject(),"stop")
+        val dense = duet.copy(steps=List(768){ Step(listOf(60,64,67,72)) },rhythm="triplet",
+            leftSteps=List(768){ Step(listOf(36,40,43,48)) },leftRhythm="triplet")
+        execute("set_exercise",JSONObject().put("exercise",dense.json()),"")
+        execute("play_example",JSONObject().put("from_bar",64).put("to_bar",64).put("mode","practice").put("loop",true),"demo")
+        assertTrue(loop)
+        assertEquals(64..64,range)
+        assertEquals(dense,config.score)
+        execute("stop_exercise",JSONObject(),"stop")
     }
 }
