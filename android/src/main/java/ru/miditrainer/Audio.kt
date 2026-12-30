@@ -6,20 +6,30 @@ import kotlin.math.*
 const val RATE = 24000
 const val MAX_PLAYS = 8
 
-class Playback(val setup: Setup, val plays: Int, val echo: Boolean = false) {
-    init { require(plays in 1..MAX_PLAYS) }
+class Playback(val setup: Setup, val plays: Int, val echo: Boolean = false, val bars: Int = 0) {
+    init { require(plays in 1..MAX_PLAYS && bars in 0..4 && (!echo || bars == 0)) }
+    val division = if (bars == 0) setup.score.division else 1
+    val cycle = if (bars == 0) setup.score.beats else bars*4
     val passes = plays * if (echo) 2 else 1
-    val beats = setup.score.beats * passes
-    fun answering(index: Int) = echo && index >= 0 && (index/setup.score.beats)%2 == 1
-    val quarters = beats/setup.score.division
+    val beats = cycle * passes
+    fun answering(index: Int) = echo && index >= 0 && (index/cycle)%2 == 1
+    val quarters = beats/division
     val durationMs = (quarters + 4) * setup.period
-    fun localBeat(index: Int) = if (index < 0) index else index % setup.score.beats
-    fun pass(index: Int) = 1 + index.coerceAtLeast(0) / setup.score.beats / (if (echo) 2 else 1)
+    fun localBeat(index: Int) = if (index < 0) index else index % cycle
+    fun pass(index: Int) = 1 + index.coerceAtLeast(0) / cycle / (if (echo) 2 else 1)
 }
 
-fun renderAudio(setup: Setup, demo: Boolean, plays: Int = 1, echo: Boolean = false): ShortArray {
-    require(demo || (plays == 1 && !echo))
-    val timeline = Playback(setup, plays, echo)
+// Start the audio path before the first attack. The cursor subtracts exactly this prefix.
+const val WARMUP = RATE / 5
+fun withWarmup(pcm: ShortArray) = pcm.copyInto(ShortArray(WARMUP + pcm.size), WARMUP)
+fun practiceProgress(cycleBars: Int, pass: Int, plays: Int, quarter: Int): String {
+    val bar = (pass-1)*cycleBars + quarter/4 + 1
+    return "Такт $bar/${cycleBars*plays} · круг $pass/$plays · доля ${quarter%4+1}/4"
+}
+
+fun renderAudio(setup: Setup, demo: Boolean, plays: Int = 1, echo: Boolean = false, practice: Boolean = false, bars: Int = 0): ShortArray {
+    require(if (practice) !demo && !echo else bars == 0 && (demo || (plays == 1 && !echo)))
+    val timeline = Playback(setup, plays, echo, bars)
     val frames = setup.period * RATE / 1000
     val samples = ShortArray(ceil((timeline.quarters+4) * frames).toInt() + RATE/3)
     repeat(timeline.quarters+4) { i ->

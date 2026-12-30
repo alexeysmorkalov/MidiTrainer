@@ -81,12 +81,13 @@ private fun LessonScreen(t: Trainer) {
                 val title = when {
                     !t.running -> score.title
                     t.beat < 0 -> "Отсчёт · ${-t.beat}"
+                    t.practiceBars > 0 -> "Метроном"
                     t.playMode == "echo" -> if (t.answering) "Теперь вы" else "Слушайте"
                     else -> score.at(t.beat).notes.joinToString(" + ",transform = ::noteName).ifEmpty { "Пауза" }
                 }
                 Column(Modifier.weight(1f)) {
                     Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                    Text((if (score.hand == "right") "Правая" else "Левая") +
+                    Text(if (t.playMode == "practice") "Самостоятельная практика · без оценки" else (if (score.hand == "right") "Правая" else "Левая") +
                         " рука" + (if (score.division > 1) " · ${score.rhythmLabel}" else "") + (if (t.playMode == "echo") " · пара ${t.demoPass}/${t.demoPlays}" else if (t.playMode == "bass") " · аккомпанемент" else if (t.demo) " · образец ${t.demoPass}/${t.demoPlays}" else ""), color = muted, fontSize = 13.sp)
                 }
                 if (!t.running) {
@@ -134,7 +135,7 @@ private fun LessonScreen(t: Trainer) {
                     if (t.midi.canSend) TextButton(onClick = { t.start(true,true) }) { Text("На Yamaha") }
                 }
             }
-            Staff(config.score, if (t.running) t.beat else null, t.result)
+            if (t.practiceBars == 0) Staff(config.score, if (t.running) t.beat else null, t.result)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { t.tempo(config.bpm-1) },
                     enabled = (!t.running || t.playMode=="bass" && t.pendingBpm==0) && config.bpm > 40) { Text("−",fontSize = 22.sp) }
@@ -145,6 +146,9 @@ private fun LessonScreen(t: Trainer) {
                     contentPadding = PaddingValues(6.dp)) { Text(if (t.running) "Стоп" else if (t.result != null) "Повторить" else "Начать") }
             }
             Text(when {
+                t.playMode == "practice" -> if (t.beat < 0) "Вступление" else practiceProgress(
+                    t.practiceBars.takeIf { it > 0 } ?: (config.score.quarters/4), t.demoPass, t.demoPlays,
+                    if (t.practiceBars > 0) t.beat else t.beat/config.score.division)
                 t.playMode == "bass" -> if (t.pendingBpm != 0) "С нового такта · ${t.pendingBpm} BPM" else "Играйте правой рукой под бас · до остановки"
                 t.playMode == "echo" -> if (t.answering) "Играйте под метроном · без оценки" else "Запомните рисунок. Затем ваша очередь."
                 t.summary.isNotEmpty() -> t.summary
@@ -173,6 +177,7 @@ private fun LessonScreen(t: Trainer) {
                 }
             }
         }
+        if (t.practiceBars > 0) return@Column
         if (!t.useMidi) {
             Keyboard(t)
             val chords = config.score.steps.map { it.notes }.filter { it.size > 1 }.distinct()

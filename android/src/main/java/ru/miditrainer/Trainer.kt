@@ -47,7 +47,7 @@ class Trainer(app: Application) : AndroidViewModel(app) {
             return "Остановлено преподавателем"
         }
         configure(order.setup,order.id)
-        start(listen = order.action == "demo",command = order.id, repeats = order.repeats, mode = order.mode)
+        start(listen = order.action == "demo",command = order.id, repeats = order.repeats, mode = order.mode, bars = order.bars)
         return "Запуск преподавателем"
     }
 
@@ -85,6 +85,8 @@ class Trainer(app: Application) : AndroidViewModel(app) {
     var answering by mutableStateOf(false)
         private set
     var demoPlays by mutableIntStateOf(1)
+        private set
+    var practiceBars by mutableIntStateOf(0)
         private set
     var demoPass by mutableIntStateOf(1)
         private set
@@ -317,6 +319,7 @@ class Trainer(app: Application) : AndroidViewModel(app) {
         external = false
         demo = false
         playMode = ""
+        practiceBars = 0
         answering = false
         track?.stop()
         track = null
@@ -324,13 +327,16 @@ class Trainer(app: Application) : AndroidViewModel(app) {
         summary = reason
     }
 
-    fun start(listen: Boolean = false, yamaha: Boolean = false, command: String = "", repeats: Int = 1, mode: String = "") {
+    fun start(listen: Boolean = false, yamaha: Boolean = false, command: String = "", repeats: Int = 1, mode: String = "", bars: Int = 0) {
+        val practice = mode == "practice"
+        if (bars != 0 && (!practice || bars !in 1..4)) return
         if (mode.isNotEmpty() && (!listen || yamaha)) return
         if (mode=="bass" && (current.score.hand!="left" || drill!=null)) return
         if (repeats !in 1..MAX_PLAYS || (repeats > 1 && (!listen || yamaha))) return
-        if (running || (useMidi && !midi.ready)) return
+        if (running || (!practice && useMidi && !midi.ready)) return
         if (yamaha && (!listen || !midi.canSend)) return
         window = uid()
+        practiceBars = bars
         playMode = mode
         answering = false
         demoPlays = repeats
@@ -345,7 +351,7 @@ class Trainer(app: Application) : AndroidViewModel(app) {
         beat = -4
         running = true
         val setup = current
-        val timeline = Playback(setup,repeats,mode == "echo")
+        val timeline = Playback(setup,repeats,mode == "echo",bars)
         val sound = ClickTrack(setup)
         track = sound
         playJob = viewModelScope.launch {
@@ -354,7 +360,9 @@ class Trainer(app: Application) : AndroidViewModel(app) {
                     playBass(setup,command)
                     return@launch
                 }
-                val samples = withContext(Dispatchers.Default) { renderAudio(setup, listen && !yamaha, repeats, timeline.echo) }
+                val samples = withContext(Dispatchers.Default) {
+                    withWarmup(renderAudio(setup, listen && !yamaha && !practice, repeats, timeline.echo, practice, bars))
+                }
                 sound.play(samples)
                 ready = true
                 if (command.isNotEmpty()) done = command
@@ -362,7 +370,7 @@ class Trainer(app: Application) : AndroidViewModel(app) {
                 val deadline = SystemClock.elapsedRealtime() + timeline.durationMs.toLong() + 2000
                 while (true) {
                     val ms = sound.position()
-                    val pos = ms / (if (ms < 0) setup.period else setup.unitMs)
+                    val pos = ms / (if (ms < 0) setup.period else setup.period / timeline.division)
                     if (pos >= timeline.beats) break
                     check(SystemClock.elapsedRealtime() < deadline)
                     val indexBeat = floor(pos).toInt().coerceAtLeast(-4)
@@ -388,7 +396,7 @@ class Trainer(app: Application) : AndroidViewModel(app) {
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { stop("Проверьте доступность звука"); return@launch }
             if (listen) {
-                stop("Образец завершён · теперь можно сыграть")
+                stop(if (practice) "Практика завершена · без оценки" else "Образец завершён · теперь можно сыграть")
                 return@launch
             }
             ready = false

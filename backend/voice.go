@@ -149,7 +149,7 @@ func (s *exchange) addVoiceTools(server *mcp.Server) {
 			return s.lessonStatus(g)
 		})
 	for name, action := range map[string]string{"set_exercise": "", "play_example": "demo", "start_exercise": "start"} {
-		desc := map[string]string{"": "Assign without playback. During bass accompaniment send bpm alone with request_id and session_id to change tempo at a bar boundary.", "demo": "Play a demonstration. Use mode echo for call and response or bass for continuous left-hand accompaniment.", "start": "Start after four clicks only when the user explicitly says ready. Use attempt_id for results."}[action]
+		desc := map[string]string{"": "Assign without playback. During bass accompaniment send bpm alone with request_id and session_id to change tempo at a bar boundary.", "demo": "Use mode practice for silent practice with clicks, repeats 1-8, exercise for visual cues or bars for clicks alone. Use mode echo for call and response or bass for continuous left-hand accompaniment.", "start": "Start after four clicks only when the user explicitly says ready. Use attempt_id for results."}[action]
 		mcp.AddTool(server, tool(name, desc+" Only applied confirms execution. Reuse request_id only when retrying the same instruction.", false),
 			func(ctx context.Context, _ *mcp.CallToolRequest, in voiceOrder) (*mcp.CallToolResult, any, error) {
 				g, err := s.voiceGrant(in.Session)

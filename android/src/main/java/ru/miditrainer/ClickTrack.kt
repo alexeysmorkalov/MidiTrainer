@@ -17,7 +17,7 @@ class ClickTrack(private val setup: Setup) {
         check(sound.write(samples,0,samples.size) == samples.size)
         sound.play()
     }
-    fun position() = track!!.playbackHeadPosition * 1000.0 / rate - 4 * setup.period
+    fun position() = (track!!.playbackHeadPosition - WARMUP) * 1000.0 / rate - 4 * setup.period
     fun stop() { track?.release(); track = null }
 }
 
@@ -31,9 +31,18 @@ class BassTrack {
             .setChannelMask(format).build())
         .setBufferSizeInBytes(maxOf(RATE/3,AudioTrack.getMinBufferSize(RATE,format,encoding)))
         .build()
-    fun head() = track.playbackHeadPosition.toLong() and 0xffffffffL
-    fun write(data: ShortArray, offset: Int, size: Int) =
-        track.write(data,offset,size,AudioTrack.WRITE_NON_BLOCKING)
+    private val silence = ShortArray(WARMUP)
+    private var primed = 0
+    fun head() = ((track.playbackHeadPosition.toLong() and 0xffffffffL) - WARMUP).coerceAtLeast(0)
+    fun write(data: ShortArray, offset: Int, size: Int): Int {
+        if (primed < WARMUP) {
+            val n = track.write(silence, primed, WARMUP-primed, AudioTrack.WRITE_NON_BLOCKING)
+            check(n >= 0)
+            primed += n
+            if (primed < WARMUP) return 0
+        }
+        return track.write(data,offset,size,AudioTrack.WRITE_NON_BLOCKING)
+    }
     fun play() = track.play()
     fun release() {
         try {
