@@ -7,6 +7,24 @@ import (
 	"unicode/utf8"
 )
 
+const maxBars = 64
+const lessonBodyLimit = 128 << 10
+
+// Called on validated scores. Built-in tasks have three bars.
+func (e *exercise) bars() int {
+	if e == nil {
+		return 3
+	}
+	if e.Rhythm == "shuffle" {
+		return len(e.Steps) / 8
+	}
+	units := 0
+	for _, s := range e.Steps {
+		units += s.Beats
+	}
+	return units / (4 * max(1, division(e.Rhythm)))
+}
+
 var exerciseID = regexp.MustCompile("^[a-z0-9][a-z0-9_-]{0,47}$")
 
 type step struct {
@@ -39,7 +57,7 @@ func division(rhythm string) int {
 func (e *exercise) valid() bool {
 	if e == nil || !exerciseID.MatchString(e.ID) || e.Revision < 1 || e.Revision > 1000000 ||
 		strings.TrimSpace(e.Title) == "" || utf8.RuneCountInString(e.Title) > 48 ||
-		strings.IndexFunc(e.Title, unicode.IsControl) >= 0 || len(e.Steps) > 48 || division(e.Rhythm) == 0 {
+		strings.IndexFunc(e.Title, unicode.IsControl) >= 0 || division(e.Rhythm) == 0 {
 		return false
 	}
 	if e.Hand == "both" {
@@ -70,7 +88,7 @@ func (e *exercise) valid() bool {
 
 // Six ticks per quarter express both binary and ternary grids exactly.
 func partTicks(steps []step, rhythm string, base, highest int) [][]int {
-	if division(rhythm) == 0 || len(steps) > 48 {
+	if division(rhythm) == 0 || len(steps) > 12*maxBars {
 		return nil
 	}
 	var ticks [][]int
@@ -100,7 +118,7 @@ func partTicks(steps []step, rhythm string, base, highest int) [][]int {
 			prev = n
 		}
 	}
-	if !played || beats > 4*bar || beats%bar != 0 {
+	if !played || beats > maxBars*bar || beats%bar != 0 {
 		return nil
 	}
 	return ticks

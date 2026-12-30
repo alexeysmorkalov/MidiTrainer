@@ -95,7 +95,7 @@ func TestMCP(t *testing.T) {
 	call("get_test_result", read, false)
 	call("set_test_tempo", write, false)
 	send("GET", path, "", 404)
-	send("POST", "/mcp", strings.Repeat("x", 33000), 413)
+	send("POST", "/mcp", strings.Repeat("x", lessonBodyLimit+1), 413)
 }
 
 func TestDiagnosticGuards(t *testing.T) {

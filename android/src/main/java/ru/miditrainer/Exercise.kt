@@ -3,6 +3,8 @@ package ru.miditrainer
 import org.json.JSONArray
 import org.json.JSONObject
 
+const val MAX_BARS = 64
+
 data class Step(val notes: List<Int>, val beats: Int = 1)
 
 private fun grid(rhythm: String) = when (rhythm) {
@@ -24,7 +26,7 @@ class Part(val hand: String, val steps: List<Step>, val rhythm: String,
     val targets = starts.filterIndexed { i,_ -> steps[i].notes.isNotEmpty() }
 
     init {
-        require(steps.size <= 48 && beats in barUnits..4*barUnits && beats%barUnits == 0 && targets.isNotEmpty())
+        require(steps.size <= 12*MAX_BARS && beats in barUnits..MAX_BARS*barUnits && beats%barUnits == 0 && targets.isNotEmpty())
         steps.forEachIndexed { i,step ->
             require(if (units == 1) step.beats in listOf(1,2,4) else step.beats == 1)
             require(starts[i]%barUnits + length(i) <= barUnits)
@@ -50,6 +52,7 @@ data class Exercise(val id: String, val revision: Int, val title: String, val ha
     val barUnits = 4*division
     val beats = parts.first().beats
     val quarters = beats / division
+    val bars = quarters / 4
     val starts = parts.first().starts
     val targets = parts.first().targets
     fun length(i: Int) = parts.first().length(i)

@@ -35,7 +35,7 @@ class Trainer(app: Application) : AndroidViewModel(app) {
     }
 
     fun startLocal() {
-        if (current.score.duet || standPractice(keyboard,useMidi)) start(listen = true, mode = "practice")
+        if (pieceMode || current.score.duet || standPractice(keyboard,useMidi)) start(listen = true, mode = "practice")
         else start()
     }
 
@@ -63,7 +63,8 @@ class Trainer(app: Application) : AndroidViewModel(app) {
             return "Остановлено преподавателем"
         }
         configure(order.setup,order.id)
-        start(listen = order.action == "demo",command = order.id, repeats = order.repeats, mode = order.mode, bars = order.bars, guide = order.guide)
+        selection = order.range
+        start(loop = order.loop, listen = order.action == "demo",command = order.id, repeats = order.repeats, mode = order.mode, bars = order.bars, guide = order.guide)
         return "Запуск преподавателем"
     }
 
@@ -79,6 +80,20 @@ class Trainer(app: Application) : AndroidViewModel(app) {
     var connection by mutableStateOf("Локальное занятие")
     var sending by mutableStateOf(prefs.getBoolean("sending",false))
     var delivery by mutableStateOf(if (pending.isEmpty()) "" else "Сводка ожидает отправки")
+    val blues = Exercise.parse(JSONObject(app.assets.open("blues.json").bufferedReader().use { it.readText() }))
+    var selection by mutableStateOf<IntRange?>(null)
+        private set
+    var looping by mutableStateOf(false)
+        private set
+    val pieceMode get() = current.score.bars > 4 || selection != null
+    fun select(range: IntRange?) {
+        if (running || drill != null) return
+        if (range != null && (range.isEmpty() || range.first < 1 || range.last > setup.score.bars)) return
+        selection = range
+        window = uid()
+        result = null
+        summary = ""
+    }
     val duetCheck = Exercise.parse(JSONObject(app.assets.open("duet.json").bufferedReader().use { it.readText() }))
     var chosenGuide by mutableStateOf(Guide.BOTH)
     var playingGuide by mutableStateOf(Guide.BOTH)
@@ -131,6 +146,7 @@ class Trainer(app: Application) : AndroidViewModel(app) {
         fullResult = null
         fullSummary = ""
         comparison = ""
+        selection = null
         setup = next
         result = null
         summary = ""
@@ -210,7 +226,11 @@ class Trainer(app: Application) : AndroidViewModel(app) {
         }
         if (running || bpm !in 40..140) return
         val part = drill
-        if (part == null) configure(setup.copy(bpm = bpm))
+        if (part == null) {
+            val range = selection
+            configure(setup.copy(bpm = bpm))
+            selection = range
+        }
         else {
             drill = part.copy(setup = part.setup.copy(bpm = bpm))
             result = null
@@ -261,7 +281,7 @@ class Trainer(app: Application) : AndroidViewModel(app) {
                         val sentWindow = activeWindow()
                         val body = heartbeat(tab,ack,setup,running,useMidi,
                             sentWindow,done,sending && pending.size < 24,demo,
-                            sentVoice.request,sentVoice.connected,demoPlays,playMode,playingGuide)
+                            sentVoice.request,sentVoice.connected,demoPlays,playMode,playingGuide,selection,looping)
                         val (code,json) = withContext(Dispatchers.IO) { transport.post("lesson-control",key,body) }
                         if (key == token) {
                             online = code == 200
@@ -339,6 +359,7 @@ class Trainer(app: Application) : AndroidViewModel(app) {
         external = false
         demo = false
         playMode = ""
+        looping = false
         practiceBars = 0
         answering = false
         track?.stop()
@@ -348,7 +369,10 @@ class Trainer(app: Application) : AndroidViewModel(app) {
     }
 
     fun start(listen: Boolean = false, yamaha: Boolean = false, command: String = "", repeats: Int = 1, mode: String = "", bars: Int = 0,
-              guide: Guide = chosenGuide) {
+              guide: Guide = chosenGuide, loop: Boolean = false) {
+        val stream = (pieceMode || loop) && bars == 0
+        if (stream && (!listen || yamaha || mode !in listOf("","practice"))) return
+        if (loop && repeats != 1) return
         if (current.score.duet && (!listen || yamaha)) return
         val practice = mode == "practice"
         if (bars != 0 && (!practice || bars !in 1..4)) return
@@ -363,6 +387,7 @@ class Trainer(app: Application) : AndroidViewModel(app) {
             current.score.duet -> guide
             else -> Guide.BOTH
         }
+        looping = loop
         playingGuide = selected
         practiceBars = bars
         playMode = mode
@@ -386,6 +411,16 @@ class Trainer(app: Application) : AndroidViewModel(app) {
             try {
                 if (mode=="bass") {
                     playBass(setup,command)
+                    return@launch
+                }
+                if (stream) {
+                    val piece = Piece(setup,selection ?: 1..setup.score.bars,repeats,loop)
+                    piece.play(selected) { position, pass ->
+                        beat = position
+                        demoPass = pass
+                        if (command.isNotEmpty()) done = command
+                    }
+                    stop(if (practice) "Практика завершена · без оценки" else "Образец завершён")
                     return@launch
                 }
                 val samples = withContext(Dispatchers.Default) {

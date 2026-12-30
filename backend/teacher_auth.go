@@ -329,7 +329,11 @@ func registerTeacher(mux *http.ServeMux, s *exchange) {
 				w.WriteHeader(429)
 				return
 			}
-			r.Body = http.MaxBytesReader(w, r.Body, 32<<10)
+			limit := int64(32 << 10)
+			if r.URL.Path == "/teacher/mcp" {
+				limit = lessonBodyLimit
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, limit)
 			fn(w, r)
 		})
 	}
