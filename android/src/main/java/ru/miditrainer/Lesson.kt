@@ -34,7 +34,9 @@ fun parseLink(text: String): Pair<String, Setup> {
     return token to Setup(params.getValue("task"), params.getValue("bpm").toInt())
 }
 
-data class Attack(val ms: Double, val note: Int, val channel: Int = 1)
+data class Attack(val ms: Double, val note: Int, val channel: Int = 1, val velocity: Int? = null) {
+    init { require(velocity == null || velocity in 1..127) }
+}
 data class Result(val offsets: List<Int?>, val extra: Int, val wrong: Int, val mistake: Correction? = null) {
     val summary: String get() {
         val hits = offsets.filterNotNull()
