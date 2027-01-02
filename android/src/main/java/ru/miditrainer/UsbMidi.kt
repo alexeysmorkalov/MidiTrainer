@@ -110,7 +110,7 @@ class UsbMidi(context: Context, private val lost: () -> Unit, private val hit: (
                     val channel = (s and 15)+1
                     val type = s and 240
                     if (type == 176) pedal = value >= 64
-                    if (type == 144) hit(Attack(ns/1e6,key,channel))
+                    midiAttack(s,key,value,ns)?.let { hit(it) }
                     val label = when(type) { 144 -> "Note On"; 128 -> "Note Off"; else -> "CC64" }
                     last = "$label · $key · канал $channel · значение $value"
                 }

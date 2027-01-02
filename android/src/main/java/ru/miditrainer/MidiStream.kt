@@ -26,3 +26,8 @@ class MidiStream(private val emit: (Int, Int, Int, Long) -> Unit) {
         }
     }
 }
+
+internal fun midiAttack(status: Int, key: Int, value: Int, ns: Long): Attack? =
+    if ((status and 0xf0) == 0x90 && value in 1..127)
+        Attack(ns / 1e6, key, (status and 15) + 1, value)
+    else null
