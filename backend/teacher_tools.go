@@ -35,17 +35,18 @@ func (s *exchange) bound(g grant) (tabletStatus, error) {
 }
 
 type teacherInput struct {
-	From     *int      `json:"from_bar,omitempty" jsonschema:"Only play_example demo or practice. First bar (1-based), requires to_bar. Omit both for the whole piece."`
-	To       *int      `json:"to_bar,omitempty" jsonschema:"Last bar inclusive, up to 64. Use with from_bar."`
-	Loop     bool      `json:"loop,omitempty" jsonschema:"Repeat demo or practice until stop_exercise. Omit repeats."`
-	Guide    string    `json:"guide,omitempty" jsonschema:"Only play_example with hand both. Audible hands: both (default), left, right, none (clicks only). Practice always uses none."`
-	Bars     *int      `json:"bars,omitempty" jsonschema:"Only mode practice. For metronome alone specify 1-4 bars per repeat instead of exercise or task."`
-	Mode     string    `json:"mode,omitempty" jsonschema:"Only play_example. practice shows silent cues with continuous clicks and one count-in, no scoring. echo alternates example and metronome-only response. repeats counts pairs (default 3). bass loops a left-hand exercise until stop_exercise, without repeats. Omit mode for plain demo."`
-	Repeats  *int      `json:"repeats,omitempty" jsonschema:"Only play_example: total plays 1-8 with one count-in. Omit for one play."`
-	Request  string    `json:"request_id" jsonschema:"Unique label for this instruction. Reuse only on retry, e.g. run-12."`
-	BPM      int       `json:"bpm,omitempty" jsonschema:"40 to 140. Omit to keep tempo."`
-	Task     string    `json:"task,omitempty" jsonschema:"pulse or transition. Omit to keep exercise or supply exercise instead."`
-	Exercise *exercise `json:"exercise,omitempty" jsonschema:"Custom 1-64 complete bars of 4/4. id lowercase ASCII, revision positive, title up to 48 characters, hand right (60-72), left (48-60), or both with steps for right (48-84) and leftSteps for left (36-67) of equal length in bars, no simultaneous shared key. Default steps have beats 1,2,4. With rhythm use beats=1 within a bar and notes 0-4 ascending unique MIDI numbers. Empty array is rest."`
+	Goals    *velocityGoals `json:"velocity_goals,omitempty" jsonschema:"Optional only for start_exercise with hand both. Omit to observe velocity without grading."`
+	From     *int           `json:"from_bar,omitempty" jsonschema:"Only play_example demo or practice. First bar (1-based), requires to_bar. Omit both for the whole piece."`
+	To       *int           `json:"to_bar,omitempty" jsonschema:"Last bar inclusive, up to 64. Use with from_bar."`
+	Loop     bool           `json:"loop,omitempty" jsonschema:"Repeat demo or practice until stop_exercise. Omit repeats."`
+	Guide    string         `json:"guide,omitempty" jsonschema:"Only play_example with hand both. Audible hands: both (default), left, right, none (clicks only). Practice always uses none."`
+	Bars     *int           `json:"bars,omitempty" jsonschema:"Only mode practice. For metronome alone specify 1-4 bars per repeat instead of exercise or task."`
+	Mode     string         `json:"mode,omitempty" jsonschema:"Only play_example. practice shows silent cues with continuous clicks and one count-in, no scoring. echo alternates example and metronome-only response. repeats counts pairs (default 3). bass loops a left-hand exercise until stop_exercise, without repeats. Omit mode for plain demo."`
+	Repeats  *int           `json:"repeats,omitempty" jsonschema:"Only play_example: total plays 1-8 with one count-in. Omit for one play."`
+	Request  string         `json:"request_id" jsonschema:"Unique label for this instruction. Reuse only on retry, e.g. run-12."`
+	BPM      int            `json:"bpm,omitempty" jsonschema:"40 to 140. Omit to keep tempo."`
+	Task     string         `json:"task,omitempty" jsonschema:"pulse or transition. Omit to keep exercise or supply exercise instead."`
+	Exercise *exercise      `json:"exercise,omitempty" jsonschema:"Custom 1-64 complete bars of 4/4. id lowercase ASCII, revision positive, title up to 48 characters, hand right (60-72), left (48-60), or both with steps for right (48-84) and leftSteps for left (36-67) of equal length in bars, no simultaneous shared key. Default steps have beats 1,2,4. With rhythm use beats=1 within a bar and notes 0-4 ascending unique MIDI numbers. Empty array is rest."`
 }
 type requestOnly struct {
 	Request string `json:"request_id" jsonschema:"Unique label for this instruction. Reuse only on retry."`
@@ -149,12 +150,21 @@ func (s *exchange) dispatch(ctx context.Context, action string, in teacherInput)
 		return nil, errors.New("Используйте play_example с образцом или practice. Выберите repeats либо loop. Для диапазона нужен нотный текст.")
 	}
 	a.Guide = in.Guide
+	a.Goals = in.Goals
+	if a.Goals != nil && !a.validAction() {
+		return nil, errors.New("Для start_exercise двумя руками задайте силу от 1 до 127 для left или right.")
+	}
 	if a.duet() {
 		if !st.Device.Duet {
 			return nil, errors.New("Для двух рук обновите MidiTrainer до 0.11.")
 		}
 		if action == "start" {
-			return nil, errors.New("Оценка двух рук ещё недоступна. Используйте play_example с mode practice.")
+			if !st.Device.DuetScoring {
+				return nil, errors.New("Для оценки двух рук обновите MidiTrainer до 0.13 или используйте play_example с mode practice.")
+			}
+			if !st.Device.canScoreDuet() {
+				return nil, errors.New("Подключите MIDI и выберите «Играть по MIDI» либо используйте play_example с mode practice.")
+			}
 		}
 		if action == "demo" && a.Guide == "" {
 			a.Guide = "both"
@@ -317,7 +327,7 @@ func teacherTransport(s *exchange) http.Handler {
 			return s.lessonStatus(g)
 		})
 	for name, action := range map[string]string{"set_exercise": "", "play_example": "demo", "start_exercise": "start"} {
-		desc := map[string]string{"": "Assign without playing.", "demo": "Play an example on the tablet speaker without scoring.", "start": "Start a scored attempt after four clicks. On explicit readiness only. Use get_result with returned attempt_id."}[action]
+		desc := map[string]string{"": "Assign without playing.", "demo": "Play an example on the tablet speaker without scoring.", "start": "Start a scored attempt after four clicks. On explicit readiness only. Use get_result with returned attempt_id. Both hands require duet_ready, 1-4 bars and MIDI."}[action]
 		mcp.AddTool(server, tool(name, desc+" Only applied confirms execution. For pending check status, never blindly restart. Use a fresh request_id per instruction.", true),
 			func(ctx context.Context, _ *mcp.CallToolRequest, in teacherInput) (*mcp.CallToolResult, any, error) {
 				out, err := s.dispatch(ctx, action, in)
@@ -329,7 +339,7 @@ func teacherTransport(s *exchange) http.Handler {
 			out, err := s.dispatch(ctx, "stop", teacherInput{Request: in.Request})
 			return out, nil, err
 		})
-	mcp.AddTool(server, tool("get_result", "Read a specific attempt started by this connection. Null means missing. Positive offsets are late in milliseconds. Tolerance ±80 ms. Never infer a score from not_received.", false),
+	mcp.AddTool(server, tool("get_result", "Read a specific attempt started by this connection. Null means missing. Positive offsets are late in milliseconds. Tolerance ±80 ms. Never infer a score from not_received. "+duetResultHelp, false),
 		func(ctx context.Context, _ *mcp.CallToolRequest, in lookupRun) (*mcp.CallToolResult, any, error) {
 			g, err := authGrant(ctx, false)
 			if err != nil {
@@ -364,6 +374,8 @@ func (s *exchange) lessonStatus(g grant) (*mcp.CallToolResult, any, error) {
 	if d.Guide != "" {
 		out["guide"] = d.Guide
 	}
+	out["duet_scoring"] = d.DuetScoring
+	out["duet_ready"] = d.canScoreDuet()
 	out["practice"] = d.Practice
 	out["lesson_modes"] = d.LessonModes
 	out["mode"] = d.Mode

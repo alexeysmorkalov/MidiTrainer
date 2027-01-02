@@ -35,7 +35,7 @@ class Trainer(app: Application) : AndroidViewModel(app) {
     }
 
     fun startLocal() {
-        if (pieceMode || current.score.duet || standPractice(keyboard,useMidi)) start(listen = true, mode = "practice")
+        if (pieceMode || (current.score.duet && !duetReady) || standPractice(keyboard,useMidi)) start(listen = true, mode = "practice")
         else start()
     }
 
@@ -62,9 +62,13 @@ class Trainer(app: Application) : AndroidViewModel(app) {
             done = order.id
             return "Остановлено преподавателем"
         }
+        if (order.action == "start" && order.setup.score.duet && !duetReady) {
+            window = uid()
+            return "Для оценки двух рук подключите MIDI"
+        }
         configure(order.setup,order.id)
         selection = order.range
-        start(loop = order.loop, listen = order.action == "demo",command = order.id, repeats = order.repeats, mode = order.mode, bars = order.bars, guide = order.guide)
+        start(goals = order.goals, loop = order.loop, listen = order.action == "demo",command = order.id, repeats = order.repeats, mode = order.mode, bars = order.bars, guide = order.guide)
         return "Запуск преподавателем"
     }
 
@@ -92,6 +96,7 @@ class Trainer(app: Application) : AndroidViewModel(app) {
         selection = range
         window = uid()
         result = null
+        duetSummary = null
         summary = ""
     }
     val duetCheck = Exercise.parse(JSONObject(app.assets.open("duet.json").bufferedReader().use { it.readText() }))
@@ -128,6 +133,9 @@ class Trainer(app: Application) : AndroidViewModel(app) {
     var beat by mutableIntStateOf(-4)
     var summary by mutableStateOf(prefs.getString("summary","").orEmpty())
     var result by mutableStateOf<Result?>(null)
+    internal var duetSummary by mutableStateOf<DuetReport?>(null)
+        private set
+    val duetReady get() = useMidi && midi.ready
     var useMidi by mutableStateOf(false)
     val midi = UsbMidi(app, {
         if ((useMidi || external) && running) stop("Потерян MIDI · попытка отменена")
@@ -149,6 +157,7 @@ class Trainer(app: Application) : AndroidViewModel(app) {
         selection = null
         setup = next
         result = null
+        duetSummary = null
         summary = ""
         prefs.edit().remove("summary").putString("assignment",ack)
             .putString("exercise",next.exercise?.json()?.toString()).putString("task", next.task).putInt("bpm", next.bpm).apply()
@@ -279,7 +288,7 @@ class Trainer(app: Application) : AndroidViewModel(app) {
                         val sent = SystemClock.elapsedRealtime()
                         val sentVoice = voice
                         val sentWindow = activeWindow()
-                        val body = heartbeat(tab,ack,setup,running,useMidi,
+                        val body = heartbeat(tab,ack,setup,running,duetReady,
                             sentWindow,done,sending && pending.size < 24,demo,
                             sentVoice.request,sentVoice.connected,demoPlays,playMode,playingGuide,selection,looping)
                         val (code,json) = withContext(Dispatchers.IO) { transport.post("lesson-control",key,body) }
@@ -346,7 +355,8 @@ class Trainer(app: Application) : AndroidViewModel(app) {
     private fun record(a: Attack) {
         if (!running || !ready || demo || attacks.size >= 1000) return
         val at = (track?.position() ?: return) + a.ms - System.nanoTime()/1e6
-        if (at >= -0.5*current.unitMs && at < (current.score.beats-0.5)*current.unitMs) attacks.add(a.copy(ms=at))
+        val margin = if (current.score.duet) current.period/2 else current.unitMs/2
+        if (at >= -margin && at < current.score.beats*current.unitMs - current.unitMs/2) attacks.add(a.copy(ms=at))
     }
 
     fun stop(reason: String = "Попытка остановлена") {
@@ -369,11 +379,11 @@ class Trainer(app: Application) : AndroidViewModel(app) {
     }
 
     fun start(listen: Boolean = false, yamaha: Boolean = false, command: String = "", repeats: Int = 1, mode: String = "", bars: Int = 0,
-              guide: Guide = chosenGuide, loop: Boolean = false) {
+              guide: Guide = chosenGuide, loop: Boolean = false, goals: VelocityGoals = VelocityGoals()) {
         val stream = (pieceMode || loop) && bars == 0
         if (stream && (!listen || yamaha || mode !in listOf("","practice"))) return
         if (loop && repeats != 1) return
-        if (current.score.duet && (!listen || yamaha)) return
+        if (current.score.duet && ((!listen && !duetReady) || yamaha)) return
         val practice = mode == "practice"
         if (bars != 0 && (!practice || bars !in 1..4)) return
         if (mode.isNotEmpty() && (!listen || yamaha)) return
@@ -399,6 +409,7 @@ class Trainer(app: Application) : AndroidViewModel(app) {
         val assignment = ack
         attacks.clear()
         result = null
+        duetSummary = null
         summary = ""
         if (pending.isEmpty()) delivery = ""
         beat = -4
@@ -467,17 +478,30 @@ class Trainer(app: Application) : AndroidViewModel(app) {
             track = null
             running = false
             window = uid()
-            val score = evaluate(setup,attacks)
-            result = score
-            summary = "${setup.bpm} BPM · " + score.summary
-            if (drill != null) return@launch
-            val mark = PracticeMark(setup,useMidi,score.inTime())
-            comparison = mark.compare(lastMark)
-            lastMark = mark
-            val edit = prefs.edit().putString("summary",summary)
+            val id = command.ifEmpty { uid() }
+            val payload = if (setup.score.duet) {
+                val report = duetReport(setup,attacks,duetReady,demo,goals,id)
+                if (report == null) {
+                    summary = "Нет нажатий MIDI · без оценки"
+                    return@launch
+                }
+                duetSummary = report
+                summary = "${setup.bpm} BPM · обе руки · ±80 мс"
+                report.payload(assignment)
+            } else {
+                val score = evaluate(setup,attacks)
+                result = score
+                summary = "${setup.bpm} BPM · " + score.summary
+                if (drill != null) return@launch
+                val mark = PracticeMark(setup,useMidi,score.inTime())
+                comparison = mark.compare(lastMark)
+                lastMark = mark
+                score.payload(setup,if (useMidi) "midi" else "screen",id=id,assignment=assignment)
+            }
+            val edit = prefs.edit().putString("summary",summary.takeUnless { setup.score.duet })
             if (linked && sending) {
                 if (pending.size < 24) {
-                    pending.add(score.payload(setup,if (useMidi) "midi" else "screen",id=command.ifEmpty { uid() },assignment=assignment))
+                    pending.add(payload)
                     edit.putString("pending",pending.joinToString("\n"))
                     delivery = "В очереди на отправку: ${pending.size}"
                 } else delivery = "Очередь заполнена · новая сводка только на экране"

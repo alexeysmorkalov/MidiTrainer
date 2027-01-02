@@ -265,7 +265,10 @@ func TestDuetCapability(t *testing.T) {
 	a.Action = "start"
 	a.Mode = ""
 	a.Guide = ""
-	if a.validAction() {
+	if !a.validAction() {
+		t.Fatal("valid scored action rejected")
+	}
+	if _, code := s.syncStation(key, "PUT", heartbeat{}, a); code != 409 {
 		t.Fatal("duet scored without support")
 	}
 }

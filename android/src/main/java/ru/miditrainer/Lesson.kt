@@ -89,7 +89,7 @@ fun evaluate(setup: Setup, attacks: List<Attack>): Result {
     return Result(offsets, groups.size - offsets.count { it != null }, wrong, mistake)
 }
 
-data class Order(val id: String, val setup: Setup, val action: String = "", val window: String = "", val repeats: Int = 1, val mode: String = "", val bars: Int = 0, val cancelStart: String = "", val guide: Guide = Guide.BOTH, val range: IntRange? = null, val loop: Boolean = false) {
+data class Order(val id: String, val setup: Setup, val action: String = "", val window: String = "", val repeats: Int = 1, val mode: String = "", val bars: Int = 0, val cancelStart: String = "", val guide: Guide = Guide.BOTH, val range: IntRange? = null, val loop: Boolean = false, val goals: VelocityGoals = VelocityGoals()) {
     fun allowed(currentWindow: String, running: Boolean): Boolean =
         action in listOf("start","demo","stop","tempo") && window.isNotEmpty() &&
             window == currentWindow && (running == (action == "stop" || action == "tempo") ||
@@ -120,5 +120,9 @@ fun pendingOrder(response: JSONObject, tab: String, ack: String, elapsed: Long):
     if ((loop || range != null) && (action != "demo" || bars != 0)) return null
     if (loop && cmd.has("repeats")) return null
     if ((range != null || loop || setup.score.bars > 4) && (mode == "bass" || mode == "echo" || action == "start")) return null
-    return Order(cmd.getString("id"),setup,action,cmd.optString("window"),repeats,mode,bars,cmd.optString("cancelStart"),guide,range,loop)
+    val goals = cmd.optJSONObject("velocityGoals")?.let {
+        if (action != "start" || !setup.score.duet) return null
+        VelocityGoals(it.opt("left") as? Int,it.opt("right") as? Int)
+    } ?: VelocityGoals()
+    return Order(cmd.getString("id"),setup,action,cmd.optString("window"),repeats,mode,bars,cmd.optString("cancelStart"),guide,range,loop,goals)
 }
