@@ -13,19 +13,20 @@ import (
 
 // Each expected onset records the timing of the correct attack, or null if missed.
 type lesson struct {
-	Rhythm       string    `json:"rhythm,omitempty"`
-	AssignmentID string    `json:"assignmentId,omitempty"`
-	ExerciseID   string    `json:"exerciseId,omitempty"`
-	Revision     int       `json:"revision,omitempty"`
-	Targets      []int     `json:"targets,omitempty"`
-	Source       string    `json:"source,omitempty"`
-	ID           string    `json:"id"`
-	Task         string    `json:"task"`
-	BPM          int       `json:"bpm"`
-	Offsets      []*int    `json:"offsetsMs"`
-	Extra        int       `json:"extra"`
-	Wrong        int       `json:"wrong"`
-	Received     time.Time `json:"received"`
+	Duet         *duetReport `json:"duet,omitempty"`
+	Rhythm       string      `json:"rhythm,omitempty"`
+	AssignmentID string      `json:"assignmentId,omitempty"`
+	ExerciseID   string      `json:"exerciseId,omitempty"`
+	Revision     int         `json:"revision,omitempty"`
+	Targets      []int       `json:"targets,omitempty"`
+	Source       string      `json:"source,omitempty"`
+	ID           string      `json:"id"`
+	Task         string      `json:"task"`
+	BPM          int         `json:"bpm"`
+	Offsets      []*int      `json:"offsetsMs"`
+	Extra        int         `json:"extra"`
+	Wrong        int         `json:"wrong"`
+	Received     time.Time   `json:"received"`
 }
 type savedLesson struct {
 	key    [32]byte
@@ -41,6 +42,11 @@ func (l lesson) valid() bool {
 	}
 	if l.AssignmentID != "" && !idPattern.MatchString(l.AssignmentID) {
 		return false
+	}
+	if l.Duet != nil {
+		return l.Source == "midi" && l.Task == "custom" && idPattern.MatchString(l.ID) &&
+			exerciseID.MatchString(l.ExerciseID) && l.Revision >= 1 && l.Revision <= 1000000 && l.BPM >= 40 && l.BPM <= 140 &&
+			l.Rhythm == "" && l.Targets == nil && l.Offsets == nil && l.Extra == 0 && l.Wrong == 0 && l.Duet.valid()
 	}
 	units := division(l.Rhythm)
 	if units == 0 || (l.Rhythm != "" && l.Task != "custom") {
@@ -104,7 +110,7 @@ func (s *exchange) lessonsAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var l lesson
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048))
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, lessonBodyLimit))
 	dec.DisallowUnknownFields()
 	if dec.Decode(&l) != nil || dec.Decode(new(any)) != io.EOF || !l.valid() {
 		w.WriteHeader(400)

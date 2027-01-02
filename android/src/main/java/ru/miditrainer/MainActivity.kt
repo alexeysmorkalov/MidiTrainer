@@ -228,6 +228,8 @@ private fun LessonScreen(t: Trainer) {
                         if (t.practiceBars > 0) t.beat else t.beat/config.score.division)
                     t.playMode == "bass" -> if (t.pendingBpm != 0) "С нового такта · ${t.pendingBpm} BPM" else "Играйте правой рукой под бас · до остановки"
                     t.playMode == "echo" -> if (t.answering) "Играйте под метроном · без оценки" else "Запомните рисунок. Затем ваша очередь."
+                    score.duet && !t.pieceMode && t.duetReady && !t.demo && (t.running || t.summary.isEmpty()) ->
+                        if (t.running) "Играйте обе партии · оценка MIDI" else "Начать — оценка двух рук по MIDI. Для практики без оценки откройте «Повторить»."
                     score.duet && !t.running && t.summary.isEmpty() -> "Слушать — выбранные партии. Начать — метроном без оценки."
                     score.duet && t.running -> "Обе партии на экране · без оценки"
                     t.summary.isNotEmpty() -> t.summary
@@ -237,6 +239,7 @@ private fun LessonScreen(t: Trainer) {
                     config.task == "pulse" -> "После четырёх щелчков сыграйте 12 раз до (C4)."
                     else -> "8 раз C4, затем 4 аккорда C (до, ми, соль)."
                 }, color = muted)
+                t.duetSummary?.let { DuetFeedback(it) }
                 t.result?.let { result ->
                     val tip = result.correction(config.score)
                     val part = t.drill
@@ -381,7 +384,7 @@ private fun Settings(t: Trainer, usb: Boolean, dismiss: () -> Unit) {
                         Checkbox(checked = t.sending,onCheckedChange = { t.consent(it) })
                         Text("Отправлять сводки в облачный чат")
                     }
-                    Text("Только тип ввода, задание, темп, отклонения и ошибки. На сервере до 2 часов. Заданные ноты передаются при синхронизации, сыгранные остаются на устройстве.")
+                    Text("Тип ввода, задание, темп, отклонения и ошибки. Для двух рук также сила нажатия по заданным нотам. Лишние клавиши видны только на планшете. Сводки на сервере до 2 часов.")
                     Text("Отключение удалит ссылку и неотправленные сводки с устройства.")
                     OutlinedButton(onClick = { t.unlink(); dismiss() }) { Text("Отключить канал") }
                 }
@@ -461,5 +464,26 @@ private fun RangePicker(t: Trainer, score: Exercise) = key(score) {
                 }) { Text("Выбрать") }
             },
             dismissButton = { TextButton(onClick = { t.select(null); open = false }) { Text("Целиком") } })
+    }
+}
+
+@Composable
+private fun DuetFeedback(report: DuetReport) {
+    var expanded by remember(report.id) { mutableStateOf(false) }
+    for ((name, hand) in listOf("Правая" to report.right, "Левая" to report.left)) {
+        Text(name, color = mint, fontWeight = FontWeight.Bold)
+        Text(hand.summary())
+        if (expanded) {
+            Text("− раньше, + позже" + if (hand.goal != null) " · Δ к цели силы" else "", color = muted)
+            Text(hand.notes.joinToString("\n") { report.detail(it, hand.goal) })
+            if (hand.extras.isNotEmpty()) Text(hand.extras.joinToString("\n") { "Повтор · " + report.detail(it) })
+        }
+    }
+    if (report.unassigned.isNotEmpty()) {
+        Text("Лишние ноты без определённой руки · ${report.unassigned.size}", color = muted)
+        if (expanded) Text(report.unassigned.joinToString("\n") { report.detail(it) })
+    }
+    TextButton(onClick = { expanded = !expanded }) {
+        Text(if (expanded) "Свернуть" else "Разобрать по нотам")
     }
 }

@@ -31,7 +31,7 @@ fun heartbeat(tab: String, ack: String, setup: Setup, running: Boolean, midi: Bo
               range: IntRange? = null, loop: Boolean = false) =
     JSONObject().put("protocol",1).put("exercise",setup.exercise?.json()).put("tab", tab).put("ack", ack).put("task", setup.task).put("bpm", setup.bpm)
         .apply {
-            put("pieces",true)
+            put("pieces",true).put("duetScoring",true)
             if (demo && range != null) put("from_bar",range.first).put("to_bar",range.last)
             if (demo && loop) put("loop",true)
             put("maxDemoPlays", MAX_PLAYS).put("lessonModes",true).put("practice",true).put("duet",true)

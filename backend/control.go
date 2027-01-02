@@ -40,6 +40,7 @@ type phrase struct {
 }
 type heartbeat struct {
 	phrase
+	DuetScoring  bool   `json:"duetScoring,omitempty"`
 	Pieces       bool   `json:"pieces,omitempty"`
 	Duet         bool   `json:"duet,omitempty"`
 	Guide        string `json:"guide,omitempty"`
@@ -62,6 +63,7 @@ type heartbeat struct {
 	Ack     string `json:"ack"`
 }
 type assignment struct {
+	Goals *velocityGoals `json:"velocityGoals,omitempty"`
 	phrase
 	Guide      string `json:"guide,omitempty"`
 	stopTarget string // server snapshot, never accepted from the wire
@@ -102,7 +104,7 @@ func (a assignment) validAction() bool {
 	if a.piece() && (a.Action == "start" || a.Mode == "bass" || a.Mode == "echo") {
 		return false
 	}
-	if a.duet() && a.Action == "start" {
+	if g := a.Goals; g != nil && (!a.scoresDuet() || g.Left == nil && g.Right == nil || !validVelocity(g.Left) || !validVelocity(g.Right)) {
 		return false
 	}
 	if a.Guide != "" {
@@ -251,7 +253,7 @@ func (s *exchange) syncWithVoice(key [32]byte, method string, h heartbeat, a ass
 		if cmd := st.Command; cmd != nil && cmd.State == "pending" {
 			same := reflect.DeepEqual(h.settings, cmd.settings)
 			switch {
-			case cmd.piece() && !h.Pieces, cmd.duet() && !h.Duet, cmd.Mode == "practice" && !h.Practice:
+			case cmd.scoresDuet() && !h.canScoreDuet(), cmd.piece() && !h.Pieces, cmd.duet() && !h.Duet, cmd.Mode == "practice" && !h.Practice:
 				cmd.State = "cancelled"
 			case cmd.CancelStart != "" && h.Running && h.Demo && h.Ack == cmd.CancelStart && h.Window != "" && (st.pendingVoice == nil || st.pendingVoice == st.voice):
 				// The tablet already consumed the superseded start. Follow only that run.
@@ -277,7 +279,7 @@ func (s *exchange) syncWithVoice(key [32]byte, method string, h heartbeat, a ass
 			}
 		}
 	case "PUT":
-		if a.piece() && !st.Device.Pieces || a.duet() && !st.Device.Duet {
+		if a.scoresDuet() && !st.Device.canScoreDuet() || a.piece() && !st.Device.Pieces || a.duet() && !st.Device.Duet {
 			return nil, 409
 		}
 		if a.Mode == "practice" && !st.Device.Practice {
